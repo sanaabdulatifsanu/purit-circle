@@ -1,10 +1,12 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
 import { 
   Role, 
   ManagerSubView, 
   AdminSubView, 
   Manager, 
   RestaurantReferral, 
+  RestaurantStatus,
+  ProductSale,
   SalesTransaction, 
   WalletTransaction, 
   RewardItem, 
@@ -13,24 +15,18 @@ import {
   RewardRuleConfig 
 } from '../types';
 import { 
-  CURRENT_MANAGER, 
-  ALL_MANAGERS, 
-  INITIAL_RESTAURANTS, 
-  SALES_TRANSACTIONS, 
-  WALLET_TRANSACTIONS, 
   REWARD_ITEMS, 
-  REWARD_CLAIMS, 
-  NOTIFICATIONS, 
   REWARD_RULES 
 } from '../data/mockData';
+import { supabase } from '../supabaseClient';
 
 interface AppContextType {
   isAuthenticated: boolean;
   role: Role;
   setRole: (role: Role) => void;
-  loginAsManager: (mobile?: string) => { success: boolean; message: string };
-  loginAsAdmin: (code: string) => { success: boolean; message: string };
-  logout: () => void;
+  loginAsManager: (mobile?: string, password?: string) => Promise<{ success: boolean; message: string }>;
+  loginAsAdmin: (code: string) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string };
+  logout: () => Promise<void>;
   managerSubView: ManagerSubView;
   setManagerSubView: (view: ManagerSubView) => void;
   isAddRestaurantModalOpen: boolean;
@@ -52,15 +48,18 @@ interface AppContextType {
   rewardRules: RewardRuleConfig[];
   
   // Actions
-  addRestaurantReferral: (data: Partial<RestaurantReferral>) => { success: boolean; message: string };
-  approveRestaurant: (id: string, mappedPurityId?: string) => void;
-  rejectRestaurant: (id: string, reason?: string) => void;
+  addRestaurantReferral: (data: Partial<RestaurantReferral>) => Promise<{ success: boolean; message: string }>;
+  forwardRestaurantToAdmin: (requestId: string) => Promise<{ success: boolean; message: string }>;
+  approveRestaurant: (id: string, mappedPurityId?: string) => Promise<{ success: boolean; purityId: string; message: string }>;
+  convertToPuritCustomer: (id: string, mappedPurityId?: string) => Promise<{ success: boolean; purityId: string; message: string }>;
+  rejectRestaurant: (id: string, reason?: string) => Promise<void>;
   toggleRestaurantStatus: (id: string) => void;
   submitRewardClaim: (rewardId: string, notes?: string) => { success: boolean; message: string };
   updateClaimStatus: (claimId: string, status: RewardClaim['status'], notes?: string, payoutRef?: string) => void;
   toggleManagerStatus: (managerId: string) => void;
   updateManagerCommission: (managerId: string, commissionRate: number) => void;
-  updateManagerPassword: (managerId: string, newPassword: string) => { success: boolean; message: string };
+  updateManagerPassword: (managerId: string, newPassword: string) => Promise<{ success: boolean; message: string }>;
+  approveReferralBonus: (downlineManagerId: string, downlineName?: string, uplineCode?: string, uplineManagerId?: string) => void;
   markNotificationRead: (id: string) => void;
   adminPasscode: string;
   updateAdminPasscode: (code: string) => void;
@@ -71,27 +70,168 @@ interface AppContextType {
   directReferralThreshold: number;
   updateDirectReferralSettings: (bonus: number, threshold: number) => void;
   verifyAdminCode: (code: string) => boolean;
-  registerManager: (data: { name: string; mobile: string; referralCode: string; password?: string }) => { success: boolean; message: string };
+  registerManager: (data: { name: string; mobile: string; referralCode: string; password?: string }) => Promise<{ success: boolean; message: string }>;
+  refreshData: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
+// Main Purit tenant organization ID on purit-psi.vercel.app
+export const PURIT_ORIGINAL_ORG_ID = 'dOMMflYkbkZ29fqsRYZd';
+
+// Helper to generate a unique referral code (e.g. A1001, A1002, A1003)
+export const generateUniqueReferralCode = async (): Promise<string> => {
+  try {
+    const existingCodes = new Set<string>();
+    let maxNum = 1000;
+
+    // Check circle_managers in Supabase
+    const { data } = await supabase
+      .from('circle_managers')
+      .select('referral_code');
+
+    if (data && data.length > 0) {
+      data.forEach((item: { referral_code: string | null }) => {
+        if (item.referral_code) {
+          const codeUpper = item.referral_code.toUpperCase();
+          existingCodes.add(codeUpper);
+          const match = codeUpper.match(/^A(\d+)$/);
+          if (match) {
+            const num = parseInt(match[1], 10);
+            if (!isNaN(num) && num > maxNum) maxNum = num;
+          }
+        }
+      });
+    }
+
+    // A1001 is already held by Sana Abdulatif
+    existingCodes.add('A1001');
+
+    let nextNum = Math.max(maxNum + 1, 1002);
+    let candidate = `A${nextNum}`;
+    while (existingCodes.has(candidate)) {
+      nextNum++;
+      candidate = `A${nextNum}`;
+    }
+    return candidate;
+  } catch (err) {
+    console.error('Error generating referral code:', err);
+    return `A${Math.floor(1002 + Math.random() * 8998)}`;
+  }
+};
+
+// Helper to convert phone or email input into valid Supabase Auth email format
+export const formatAuthEmail = (identifier: string): string => {
+  const trimmed = identifier.trim();
+  if (trimmed.includes('@')) {
+    return trimmed.toLowerCase();
+  }
+  const cleanPhone = trimmed.replace(/\D/g, '');
+  return `${cleanPhone}@puritcircle.com`;
+};
+
+// Helper mapping paths to screens and vice-versa
+export const getPathForView = (role: Role, subView: string, isAuthenticated: boolean): string => {
+  if (!isAuthenticated) return '/login';
+  if (role === 'admin') {
+    switch (subView) {
+      case 'overview': return '/adminoverview';
+      case 'managers':
+      case 'referrals': return '/adminmanagers';
+      case 'restaurants': return '/adminrestaurants';
+      case 'rewards-claims':
+      case 'reward-config':
+      case 'referral-rewards':
+      case 'wallet':
+      case 'claims': return '/adminrewards';
+      case 'notifications': return '/adminnotifications';
+      case 'settings': return '/adminsettings';
+      default: return '/adminoverview';
+    }
+  } else {
+    switch (subView) {
+      case 'overview': return '/overview';
+      case 'restaurants': return '/restaurants';
+      case 'wallet': return '/wallet';
+      case 'claim': return '/claims';
+      case 'referrals': return '/referrals';
+      case 'profile': return '/profile';
+      case 'notifications': return '/notifications';
+      default: return '/overview';
+    }
+  }
+};
+
+export const getViewForPath = (path: string): { role: Role; view: ManagerSubView | AdminSubView } | null => {
+  const clean = path.toLowerCase().replace(/\/+$/, '') || '/';
+  if (clean === '/adminoverview' || clean === '/admin') return { role: 'admin', view: 'overview' };
+  if (clean === '/adminmanagers') return { role: 'admin', view: 'managers' };
+  if (clean === '/adminrestaurants') return { role: 'admin', view: 'restaurants' };
+  if (clean === '/adminrewards' || clean === '/adminclaims') return { role: 'admin', view: 'rewards-claims' };
+  if (clean === '/adminnotifications') return { role: 'admin', view: 'notifications' };
+  if (clean === '/adminsettings') return { role: 'admin', view: 'settings' };
+
+  if (clean === '/overview') return { role: 'manager', view: 'overview' };
+  if (clean === '/restaurants') return { role: 'manager', view: 'restaurants' };
+  if (clean === '/wallet') return { role: 'manager', view: 'wallet' };
+  if (clean === '/claims' || clean === '/claim') return { role: 'manager', view: 'claim' };
+  if (clean === '/referrals') return { role: 'manager', view: 'referrals' };
+  if (clean === '/profile') return { role: 'manager', view: 'profile' };
+  if (clean === '/notifications') return { role: 'manager', view: 'notifications' };
+
+  return null;
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
-  const [role, setRole] = useState<Role>('manager');
-  const [managerSubView, setManagerSubView] = useState<ManagerSubView>('overview');
+  // Parse initial route from browser URL
+  const initialRoute = typeof window !== 'undefined' ? getViewForPath(window.location.pathname) : null;
+  const initialAdminSaved = typeof window !== 'undefined' ? localStorage.getItem('purit_admin_authenticated') === 'true' : false;
+
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    if (initialAdminSaved) return true;
+    if (initialRoute?.role === 'admin' && initialAdminSaved) return true;
+    return false;
+  });
+  const [role, setRole] = useState<Role>(() => {
+    if (initialAdminSaved) return 'admin';
+    if (initialRoute?.role === 'admin') return 'admin';
+    return initialRoute?.role || 'manager';
+  });
+  const [managerSubView, setManagerSubView] = useState<ManagerSubView>(() => {
+    if (initialRoute?.role === 'manager') return initialRoute.view as ManagerSubView;
+    return 'overview';
+  });
   const [isAddRestaurantModalOpen, setIsAddRestaurantModalOpen] = useState<boolean>(false);
-  const [adminSubView, setAdminSubView] = useState<AdminSubView>('overview');
+  const [adminSubView, setAdminSubView] = useState<AdminSubView>(() => {
+    if (initialRoute?.role === 'admin') return initialRoute.view as AdminSubView;
+    return 'overview';
+  });
   const [claimsViewMode, setClaimsViewMode] = useState<'table' | 'pending-view'>('table');
   
-  const [currentManager, setCurrentManager] = useState<Manager>(CURRENT_MANAGER);
-  const [allManagers, setAllManagers] = useState<Manager[]>(ALL_MANAGERS);
-  const [restaurants, setRestaurants] = useState<RestaurantReferral[]>(INITIAL_RESTAURANTS);
-  const [salesTransactions, setSalesTransactions] = useState<SalesTransaction[]>(SALES_TRANSACTIONS);
-  const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>(WALLET_TRANSACTIONS);
+  const EMPTY_MANAGER: Manager = {
+    id: '',
+    name: '',
+    mobile: '',
+    referralCode: '',
+    referredByCode: '',
+    registeredDate: new Date().toISOString().split('T')[0],
+    status: 'active',
+    referredRestaurantsCount: 0,
+    totalSalesGenerated: 0,
+    walletBalance: 0,
+    totalRewardsEarned: 0,
+    commissionRate: 10,
+    firstOrderBonusClaimed: false,
+  };
+
+  const [currentManager, setCurrentManager] = useState<Manager>(EMPTY_MANAGER);
+  const [allManagers, setAllManagers] = useState<Manager[]>([]);
+  const [restaurants, setRestaurants] = useState<RestaurantReferral[]>([]);
+  const [salesTransactions, setSalesTransactions] = useState<SalesTransaction[]>([]);
+  const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
   const [rewardItems] = useState<RewardItem[]>(REWARD_ITEMS);
-  const [rewardClaims, setRewardClaims] = useState<RewardClaim[]>(REWARD_CLAIMS);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(NOTIFICATIONS);
+  const [rewardClaims, setRewardClaims] = useState<RewardClaim[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [rewardRules] = useState<RewardRuleConfig[]>(REWARD_RULES);
   const [adminPasscode, setAdminPasscode] = useState<string>('risasi123');
   const [defaultCommissionRate, setDefaultCommissionRate] = useState<number>(10);
@@ -113,224 +253,2417 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
-  // Add restaurant referral with duplicate check
-  const addRestaurantReferral = (data: Partial<RestaurantReferral>): { success: boolean; message: string } => {
-    // Duplicate check on mobile number or existing purity ID
-    const duplicate = restaurants.find(r => 
-      (data.mobile && r.mobile === data.mobile) ||
-      (data.existingPurityCustomerId && r.existingPurityCustomerId && r.existingPurityCustomerId.toUpperCase() === data.existingPurityCustomerId.toUpperCase())
+  const extractTimestampFromId = (id?: string, createdAt?: string): number => {
+    if (createdAt) {
+      const parsed = Date.parse(createdAt);
+      if (!isNaN(parsed)) return parsed;
+    }
+    const match = id?.match(/(?:cust|req)_(\d+)_/);
+    return match ? parseInt(match[1], 10) : 0;
+  };
+
+  const resolveManagerIdentity = (
+    managerId: string,
+    explicitName?: string | null,
+    explicitCode?: string | null,
+    gstin?: string | null
+  ): { name: string; referralCode: string } => {
+    if (explicitName) {
+      return { name: explicitName, referralCode: explicitCode || 'A1001' };
+    }
+    if (gstin && gstin.includes('MGR:')) {
+      const parts = gstin.split('MGR:')[1]?.split(':') || [];
+      if (parts[0]) {
+        return { name: parts[0], referralCode: parts[1] || explicitCode || 'A1001' };
+      }
+    }
+    const mgr = allManagers.find(m => m.id === managerId);
+    if (mgr?.name) {
+      return { name: mgr.name, referralCode: mgr.referralCode || 'A1001' };
+    }
+    if (managerId === currentManager.id && currentManager.name) {
+      return { name: currentManager.name, referralCode: currentManager.referralCode || 'A1001' };
+    }
+    return { name: 'Manager', referralCode: explicitCode || 'A1001' };
+  };
+
+  const mapRequestsAndCustomers = (
+    requestsData: any[],
+    customersData: any[]
+  ): RestaurantReferral[] => {
+    const validCustomers = customersData.filter(
+      (c: any) => c.route !== 'manager_account' && c.shopName !== '[MANAGER_CREDENTIALS]'
+    );
+    const customersById = new Map<string, any>();
+    validCustomers.forEach((c: any) => customersById.set(c.id, c));
+
+    const matchedCustomerIds = new Set<string>();
+    const mapped: RestaurantReferral[] = [];
+
+    requestsData.forEach((req: any) => {
+      const linkedCustomer =
+        (req.customer_id ? customersById.get(req.customer_id) : undefined) ||
+        customersById.get(req.id);
+
+      if (linkedCustomer) {
+        matchedCustomerIds.add(linkedCustomer.id);
+      }
+
+      const statusRaw = String(req.status || 'pending').toLowerCase();
+      const isApproved = statusRaw === 'approved' || statusRaw === 'active';
+      const isRejected = statusRaw === 'rejected';
+      const currentStatus: RestaurantStatus = isApproved
+        ? 'active'
+        : isRejected
+          ? 'rejected'
+          : 'pending';
+
+      const monthlySales = 0;
+      const totalSales = 0;
+      const totalRewardsGenerated = 0;
+
+      const mgr = resolveManagerIdentity(
+        req.manager_id,
+        req.manager_name,
+        req.manager_referral_code,
+        linkedCustomer?.gstin
+      );
+
+      const puritIdFromGstin = linkedCustomer?.gstin?.match(/PUR-[A-Z0-9-]+/)?.[0];
+      const resolvedPurityId =
+        req.purity_customer_id ||
+        puritIdFromGstin ||
+        localStorage.getItem(`purit_converted_customer_${req.id}`) ||
+        undefined;
+
+      const ts = extractTimestampFromId(req.id, req.created_at);
+      const dateStr = ts > 0
+        ? new Date(ts).toISOString().split('T')[0]
+        : new Date().toISOString().split('T')[0];
+
+      mapped.push({
+        id: req.id,
+        managerId: req.manager_id,
+        managerName: mgr.name,
+        managerReferralCode: mgr.referralCode,
+        restaurantName: req.shop_name || req.name || linkedCustomer?.shopName || 'Unnamed Restaurant',
+        ownerName: req.owner_name || req.contact_person || req.name || '',
+        contactPerson: req.contact_person || req.owner_name || req.name || '',
+        mobile: req.phone || linkedCustomer?.phone || '',
+        email: req.email || linkedCustomer?.email || '',
+        address: req.address || linkedCustomer?.address || '',
+        city: req.city || 'Kochi',
+        state: req.state || 'Kerala',
+        pinCode: req.pin_code || '',
+        gstNumber: req.gst_number || undefined,
+        category: (req.category || 'Casual Dining') as RestaurantReferral['category'],
+        remarks: req.remarks || undefined,
+        rejectionReason: req.rejection_reason || undefined,
+        status: currentStatus,
+        monthlySales,
+        totalSales,
+        totalRewardsGenerated,
+        totalOrders: 0,
+        totalUnitsSold: 0,
+        customerId: linkedCustomer?.id || req.customer_id || req.purity_customer_id || undefined,
+        referrerManagerId: req.referrer_manager_id || undefined,
+        referrerManagerName: req.referrer_manager_name || undefined,
+        referrerReferralCode: req.referrer_referral_code || undefined,
+        forwardedByReferrer: Boolean(req.forwarded_by_referrer),
+        forwardedAt: req.forwarded_at || undefined,
+        referralBonusCredited: Boolean(req.referral_bonus_credited),
+        referralBonusAmount: Number(req.referral_bonus_amount) || 0,
+        submissionDate: dateStr,
+        mappedPurityId: isApproved ? resolvedPurityId : undefined,
+      });
+    });
+
+    // Include any pre-existing Purit customers directly in public.customers not linked to a request row
+    validCustomers.forEach((c: any) => {
+      if (matchedCustomerIds.has(c.id)) return;
+      const savedStatus = localStorage.getItem(`purit_restaurant_status_${c.id}`);
+      const puritIdFromGstin = c.gstin?.match(/PUR-[A-Z0-9-]+/)?.[0];
+      const savedPuritId = localStorage.getItem(`purit_converted_customer_${c.id}`);
+      const resolvedPurityId = puritIdFromGstin || savedPuritId || (c.orgId?.startsWith('PUR-') ? c.orgId : undefined);
+
+      const isRejected = c.route === 'rejected' || savedStatus === 'rejected';
+      const isPending = c.route === 'pending' && !resolvedPurityId && savedStatus !== 'active';
+      const isApproved = !isRejected && !isPending;
+      const currentStatus: RestaurantStatus = isApproved ? 'active' : isRejected ? 'rejected' : 'pending';
+
+      const monthlySales = 0;
+      const totalSales = 0;
+      const totalRewardsGenerated = 0;
+
+      const mgr = resolveManagerIdentity(c.circle_manager_id, null, null, c.gstin);
+      const ts = extractTimestampFromId(c.id, c.created_at);
+      const dateStr = ts > 0
+        ? new Date(ts).toISOString().split('T')[0]
+        : new Date().toISOString().split('T')[0];
+
+      mapped.push({
+        id: c.id,
+        managerId: c.circle_manager_id,
+        managerName: mgr.name,
+        managerReferralCode: mgr.referralCode,
+        restaurantName: c.shopName || c.name || 'Unnamed Restaurant',
+        ownerName: c.name || '',
+        contactPerson: c.name || '',
+        mobile: c.phone || '',
+        email: c.email || '',
+        address: c.address || '',
+        city: 'Kochi',
+        state: 'Kerala',
+        pinCode: '',
+        category: 'Casual Dining',
+        status: currentStatus,
+        monthlySales,
+        totalSales,
+        totalRewardsGenerated,
+        totalOrders: 0,
+        totalUnitsSold: 0,
+        customerId: c.id,
+        submissionDate: dateStr,
+        mappedPurityId: isApproved ? resolvedPurityId : undefined,
+      });
+    });
+
+    mapped.sort((a, b) => extractTimestampFromId(b.id, b.submissionDate) - extractTimestampFromId(a.id, a.submissionDate));
+    return mapped;
+  };
+
+  // Parse raw line items from a public.sales record resiliently across Purit ERP shapes
+  const extractRawSaleItems = (sale: any): any[] => {
+    const candidate = sale.items ?? sale.lineItems ?? sale.products ?? sale.orderItems ?? sale.cart;
+    if (Array.isArray(candidate)) return candidate;
+    if (typeof candidate === 'string') {
+      try {
+        const parsed = JSON.parse(candidate);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // Ignore malformed JSON
+      }
+    }
+    if (sale.itemId || sale.productId || sale.itemName || sale.productName) {
+      return [
+        {
+          itemId: sale.itemId || sale.productId,
+          name: sale.itemName || sale.productName,
+          quantity: sale.quantity ?? sale.qty ?? 1,
+          price: sale.unitPrice ?? sale.price ?? sale.rate,
+          total: sale.totalAmount ?? sale.total ?? sale.amount,
+        },
+      ];
+    }
+    return [];
+  };
+
+  // Fetch live restaurant sales from public.sales & resolve item details from public.items
+  const fetchLiveRestaurantSales = async (
+    requestsData: any[],
+    customersData: any[],
+    mappedRestaurants: RestaurantReferral[]
+  ): Promise<{ restaurantsWithSales: RestaurantReferral[]; transactions: SalesTransaction[] }> => {
+    try {
+      const approvedRestLookup = new Map<string, RestaurantReferral>();
+      const customerIdsSet = new Set<string>();
+
+      mappedRestaurants.forEach(r => {
+        if (r.status === 'active' || r.status === 'approved') {
+          if (r.customerId) {
+            customerIdsSet.add(r.customerId);
+            approvedRestLookup.set(r.customerId, r);
+          }
+          if (r.mappedPurityId) {
+            customerIdsSet.add(r.mappedPurityId);
+            approvedRestLookup.set(r.mappedPurityId, r);
+          }
+          if (r.id.startsWith('cust_')) {
+            customerIdsSet.add(r.id);
+            approvedRestLookup.set(r.id, r);
+          }
+        }
+      });
+
+      customersData.forEach((c: any) => {
+        if (
+          c.route === 'manager_account' ||
+          c.shopName === '[MANAGER_CREDENTIALS]' ||
+          c.route === 'pending' ||
+          c.route === 'rejected'
+        ) {
+          return;
+        }
+        if (c.id) {
+          customerIdsSet.add(c.id);
+          if (!approvedRestLookup.has(c.id)) {
+            const match = mappedRestaurants.find(r => r.customerId === c.id || r.id === c.id);
+            if (match) approvedRestLookup.set(c.id, match);
+          }
+        }
+      });
+
+      requestsData.forEach((req: any) => {
+        const st = String(req.status || '').toLowerCase();
+        if (st !== 'approved' && st !== 'active') return;
+        const match = mappedRestaurants.find(r => r.id === req.id);
+        [req.customer_id, req.purity_customer_id].filter(Boolean).forEach((cid: string) => {
+          customerIdsSet.add(cid);
+          if (match && !approvedRestLookup.has(cid)) {
+            approvedRestLookup.set(cid, match);
+          }
+        });
+      });
+
+      const customerIds = Array.from(customerIdsSet);
+      if (customerIds.length === 0) {
+        return { restaurantsWithSales: mappedRestaurants, transactions: [] };
+      }
+
+      const { data: salesData, error: salesError } = await supabase
+        .from('sales')
+        .select('*')
+        .in('customerId', customerIds);
+
+      if (salesError) {
+        console.warn('Error fetching live sales from public.sales:', salesError.message);
+        return { restaurantsWithSales: mappedRestaurants, transactions: [] };
+      }
+
+      if (!salesData || salesData.length === 0) {
+        return { restaurantsWithSales: mappedRestaurants, transactions: [] };
+      }
+
+      // Collect referenced item IDs to resolve names/categories/prices from public.items
+      const itemIdsSet = new Set<string>();
+      salesData.forEach((sale: any) => {
+        extractRawSaleItems(sale).forEach((rawItem: any) => {
+          const itemId = rawItem?.itemId || rawItem?.productId || rawItem?.id;
+          if (itemId && typeof itemId === 'string') {
+            itemIdsSet.add(itemId);
+          }
+        });
+      });
+
+      const itemsById = new Map<string, any>();
+      if (itemIdsSet.size > 0) {
+        const { data: itemsData, error: itemsError } = await supabase
+          .from('items')
+          .select('*')
+          .in('id', Array.from(itemIdsSet));
+
+        if (itemsError) {
+          console.warn('Could not resolve item names from public.items:', itemsError.message);
+        } else if (itemsData) {
+          itemsData.forEach((item: any) => {
+            if (item?.id) itemsById.set(item.id, item);
+          });
+        }
+      }
+
+      const customersById = new Map<string, any>();
+      customersData.forEach((c: any) => {
+        if (c?.id) customersById.set(c.id, c);
+      });
+
+      const liveTransactions: SalesTransaction[] = salesData.map((sale: any) => {
+        const saleCustId = sale.customerId || '';
+        const matchedRest = approvedRestLookup.get(saleCustId);
+        const matchedCust = customersById.get(saleCustId);
+
+        const resolvedItems: ProductSale[] = extractRawSaleItems(sale).map((rawItem: any, idx: number) => {
+          const itemId = String(rawItem?.itemId || rawItem?.productId || rawItem?.id || `item_${idx}`);
+          const catalogItem = itemsById.get(itemId);
+          const unitsSold = Number(rawItem?.quantity ?? rawItem?.qty ?? rawItem?.unitsSold ?? rawItem?.count ?? 1) || 0;
+          const unitPrice = Number(
+            rawItem?.unitPrice ?? rawItem?.price ?? rawItem?.rate ?? catalogItem?.price ?? catalogItem?.sellingPrice ?? 0
+          ) || 0;
+          const lineTotal = Number(rawItem?.total ?? rawItem?.totalAmount ?? rawItem?.amount ?? 0) || Math.round(unitsSold * unitPrice);
+
+          return {
+            productId: itemId,
+            productName:
+              catalogItem?.name ||
+              catalogItem?.itemName ||
+              catalogItem?.title ||
+              rawItem?.productName ||
+              rawItem?.itemName ||
+              rawItem?.name ||
+              'Purit Product',
+            category: catalogItem?.category || rawItem?.category || 'Hygiene Supplies',
+            unitsSold,
+            unitPrice,
+            totalAmount: lineTotal,
+          };
+        });
+
+        const itemsSum = resolvedItems.reduce((sum, it) => sum + it.totalAmount, 0);
+        const saleTotal =
+          Number(sale.totalAmount ?? sale.total ?? sale.grandTotal ?? sale.netTotal ?? sale.amount ?? 0) || itemsSum;
+        const rawTimestamp = String(sale.createdAt || sale.created_at || sale.saleDate || sale.date || new Date().toISOString());
+        const dateStr = rawTimestamp.includes('T') ? rawTimestamp.split('T')[0] : rawTimestamp.slice(0, 10);
+
+        const restaurantName =
+          matchedRest?.restaurantName ||
+          matchedCust?.shopName ||
+          matchedCust?.name ||
+          sale.customerName ||
+          'Approved Restaurant';
+
+        return {
+          id: String(sale.id || `SALE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+          invoiceNumber: sale.invoiceNumber || sale.invoiceNo || sale.billNo || sale.orderNumber || undefined,
+          restaurantId: matchedRest?.id || saleCustId,
+          restaurantName,
+          managerId: matchedRest?.managerId || matchedCust?.circle_manager_id || currentManager.id,
+          managerName: matchedRest?.managerName || currentManager.name || 'Manager',
+          date: dateStr,
+          createdAt: rawTimestamp,
+          amount: saleTotal,
+          items: resolvedItems,
+          rewardAmount: Math.round(saleTotal * 0.1),
+          status: 'synced',
+        };
+      });
+
+      liveTransactions.sort((a, b) => {
+        const timeA = Date.parse(a.createdAt || a.date) || 0;
+        const timeB = Date.parse(b.createdAt || b.date) || 0;
+        return timeB - timeA;
+      });
+
+      // Aggregate per-restaurant live totals from public.sales
+      const currentMonthPrefix = new Date().toISOString().slice(0, 7);
+      const statsByRestId = new Map<
+        string,
+        { orders: number; totalSales: number; monthlySales: number; units: number; rewards: number }
+      >();
+
+      liveTransactions.forEach(tx => {
+        const current = statsByRestId.get(tx.restaurantId) || {
+          orders: 0,
+          totalSales: 0,
+          monthlySales: 0,
+          units: 0,
+          rewards: 0,
+        };
+        current.orders += 1;
+        current.totalSales += tx.amount;
+        if (tx.date.startsWith(currentMonthPrefix)) {
+          current.monthlySales += tx.amount;
+        }
+        current.units += tx.items.reduce((sum, it) => sum + (it.unitsSold || 0), 0);
+        current.rewards += tx.rewardAmount;
+        statsByRestId.set(tx.restaurantId, current);
+      });
+
+      const restaurantsWithSales = mappedRestaurants.map(r => {
+        const agg = statsByRestId.get(r.id) || (r.customerId ? statsByRestId.get(r.customerId) : undefined);
+        if (!agg) return r;
+        return {
+          ...r,
+          totalOrders: agg.orders,
+          totalUnitsSold: agg.units,
+          totalSales: agg.totalSales,
+          monthlySales: agg.monthlySales > 0 ? agg.monthlySales : agg.totalSales,
+          totalRewardsGenerated: agg.rewards,
+        };
+      });
+
+      return { restaurantsWithSales, transactions: liveTransactions };
+    } catch (err) {
+      console.error('Exception fetching live sales from public.sales:', err);
+      return { restaurantsWithSales: mappedRestaurants, transactions: [] };
+    }
+  };
+
+  const syncPendingVerificationNotifications = (
+    mapped: RestaurantReferral[],
+    activeManager?: Manager,
+    downlineIds?: Set<string>
+  ) => {
+    const bonusAmt = directReferralBonus || 2000;
+    const mgrId = activeManager?.id || currentManager.id;
+    const mgrCode = activeManager?.referralCode || currentManager.referralCode;
+
+    setNotifications(prev => {
+      let next = prev.map(n => {
+        if (!n.restaurantId) return n;
+        const match = mapped.find(r => r.id === n.restaurantId);
+        if (!match) return n;
+
+        if (n.recipientRole === 'admin') {
+          if (match.status === 'active' || match.status === 'approved') {
+            return {
+              ...n,
+              isRead: true,
+              status: 'approved' as const,
+              forwardedByReferrer: match.forwardedByReferrer ?? n.forwardedByReferrer,
+              referralBonusCredited: match.referralBonusCredited ?? n.referralBonusCredited,
+              referralBonusAmount: match.referralBonusAmount ?? n.referralBonusAmount,
+              type: 'success' as const,
+              timestamp: 'Approved & Converted',
+            };
+          }
+          if (match.status === 'rejected') {
+            return {
+              ...n,
+              isRead: true,
+              status: 'rejected' as const,
+              type: 'error' as const,
+              timestamp: 'Rejected',
+            };
+          }
+          if (match.forwardedByReferrer && !n.forwardedByReferrer) {
+            return {
+              ...n,
+              forwardedByReferrer: true,
+              referrerManagerId: match.referrerManagerId || n.referrerManagerId,
+              referrerManagerName: match.referrerManagerName || n.referrerManagerName,
+              referrerReferralCode: match.referrerReferralCode || n.referrerReferralCode,
+              downlineManagerId: match.managerId,
+              title: 'Forwarded Referral Verification Request',
+              message: `${match.referrerManagerName || 'Referring Manager'} verified and forwarded ${match.managerName}'s restaurant "${match.restaurantName}" (${match.mobile || 'No phone'}) for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`,
+              timestamp: 'Forwarded to Admin',
+            };
+          }
+        }
+
+        if (n.recipientRole === 'manager' && n.kind === 'referral_restaurant_added') {
+          return {
+            ...n,
+            forwardedByReferrer: Boolean(match.forwardedByReferrer),
+            referralBonusCredited: Boolean(match.referralBonusCredited),
+            referralBonusAmount: match.referralBonusAmount || bonusAmt,
+            status:
+              match.status === 'active' || match.status === 'approved'
+                ? ('approved' as const)
+                : match.status === 'rejected'
+                  ? ('rejected' as const)
+                  : ('pending' as const),
+          };
+        }
+
+        return n;
+      });
+
+      const additions: NotificationItem[] = [];
+      mapped.forEach(r => {
+        // 1. Admin verification notifications (pending & forwarded requests)
+        if (r.status === 'pending' && !next.some(n => n.recipientRole === 'admin' && n.restaurantId === r.id)) {
+          const isForwarded = Boolean(r.forwardedByReferrer);
+          additions.push({
+            id: `notif_adm_verif_${r.id}`,
+            recipientRole: 'admin',
+            kind: 'verification',
+            title: isForwarded ? 'Forwarded Referral Verification Request' : 'Restaurant Verification Request',
+            message: isForwarded
+              ? `${r.referrerManagerName || 'Referring Manager'} verified and forwarded ${r.managerName}'s restaurant "${r.restaurantName}" (${r.mobile || 'No phone'}) for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`
+              : `${r.managerName} submitted "${r.restaurantName}" (${r.mobile || 'No phone'}). Requires Admin approval.`,
+            type: 'warning',
+            timestamp: isForwarded ? 'Forwarded to Admin' : 'Pending Verification',
+            isRead: false,
+            restaurantId: r.id,
+            forwardedByReferrer: isForwarded,
+            referrerManagerId: r.referrerManagerId,
+            referrerManagerName: r.referrerManagerName,
+            referrerReferralCode: r.referrerReferralCode,
+            downlineManagerId: r.managerId,
+            referralBonusCredited: r.referralBonusCredited,
+            referralBonusAmount: r.referralBonusAmount,
+            verificationData: {
+              restaurantName: r.restaurantName,
+              ownerName: r.ownerName,
+              contactPerson: r.contactPerson,
+              phone: r.mobile,
+              email: r.email,
+              address: r.address,
+              city: r.city,
+              state: r.state,
+              pinCode: r.pinCode,
+              gstNumber: r.gstNumber,
+              category: r.category,
+              remarks: r.remarks,
+              managerName: r.managerName || 'Manager',
+              managerReferralCode: r.managerReferralCode || 'A1001',
+            },
+          });
+        }
+
+        // 2. Step 1: Notify Referring Manager (Manager A) when Manager B adds a restaurant
+        const isReferredByCurrent =
+          Boolean(mgrId) &&
+          r.managerId !== mgrId &&
+          (r.referrerManagerId === mgrId ||
+            (mgrCode && r.referrerReferralCode?.toUpperCase() === mgrCode.toUpperCase()) ||
+            Boolean(downlineIds?.has(r.managerId)));
+
+        if (isReferredByCurrent) {
+          const refNotifId = `notif_ref_added_${r.id}`;
+          if (!next.some(n => n.id === refNotifId)) {
+            additions.push({
+              id: refNotifId,
+              recipientRole: 'manager',
+              managerId: mgrId,
+              kind: 'referral_restaurant_added',
+              title: 'Referred Manager Added a Restaurant',
+              message: `${r.managerName} (${r.managerReferralCode || 'Code'}) has added a new restaurant: ${r.restaurantName}.`,
+              type: 'info',
+              timestamp: r.submissionDate || 'Just now',
+              isRead: Boolean(r.forwardedByReferrer || r.status !== 'pending'),
+              status:
+                r.status === 'active' || r.status === 'approved'
+                  ? 'approved'
+                  : r.status === 'rejected'
+                    ? 'rejected'
+                    : 'pending',
+              restaurantId: r.id,
+              forwardedByReferrer: Boolean(r.forwardedByReferrer),
+              referrerManagerId: mgrId,
+              referrerManagerName: activeManager?.name || currentManager.name,
+              referrerReferralCode: mgrCode,
+              downlineManagerId: r.managerId,
+              referralBonusCredited: Boolean(r.referralBonusCredited),
+              referralBonusAmount: r.referralBonusAmount || bonusAmt,
+              verificationData: {
+                restaurantName: r.restaurantName,
+                ownerName: r.ownerName,
+                contactPerson: r.contactPerson,
+                phone: r.mobile,
+                email: r.email,
+                address: r.address,
+                city: r.city,
+                state: r.state,
+                pinCode: r.pinCode,
+                gstNumber: r.gstNumber,
+                category: r.category,
+                remarks: r.remarks,
+                managerName: r.managerName || 'Manager',
+                managerReferralCode: r.managerReferralCode || 'A1001',
+              },
+            });
+          }
+
+          // 3. Step 3 Confirmation: Notify Manager A when ₹2,000 bonus is credited
+          const bonusNotifId = `notif_ref_bonus_${r.id}`;
+          if (r.referralBonusCredited && !next.some(n => n.id === bonusNotifId)) {
+            const creditedAmt = r.referralBonusAmount || bonusAmt;
+            additions.push({
+              id: bonusNotifId,
+              recipientRole: 'manager',
+              managerId: mgrId,
+              kind: 'referral_bonus_credited',
+              title: `₹${creditedAmt.toLocaleString('en-IN')} Referral Bonus Credited!`,
+              message: `₹${creditedAmt.toLocaleString('en-IN')} referral bonus credited for ${r.restaurantName}!`,
+              type: 'success',
+              timestamp: 'Credited',
+              isRead: false,
+              restaurantId: r.id,
+              referralBonusCredited: true,
+              referralBonusAmount: creditedAmt,
+            });
+          }
+        }
+      });
+
+      return additions.length > 0 ? [...additions, ...next] : next;
+    });
+  };
+
+  const computeManagerLiveStats = (
+    mgr: Manager,
+    restaurantsList: RestaurantReferral[],
+    transactionsList: SalesTransaction[],
+    claimsList: RewardClaim[]
+  ): Manager => {
+    const approvedRestaurants = restaurantsList.filter(
+      r => r.managerId === mgr.id && (r.status === 'active' || r.status === 'approved')
     );
 
-    if (duplicate) {
-      // Add admin notification about duplicate detection attempt
-      const newNotif: NotificationItem = {
-        id: `notif_${Date.now()}`,
-        recipientRole: 'admin',
-        title: 'Duplicate Restaurant Detected',
-        message: `Manager ${currentManager.name} attempted to refer "${data.restaurantName}", which already exists in system (${duplicate.restaurantName}).`,
-        type: 'warning',
-        timestamp: 'Just now',
-        isRead: false,
-      };
-      setNotifications(prev => [newNotif, ...prev]);
-
-      return {
-        success: false,
-        message: `Duplicate referral detected: A restaurant with mobile ${data.mobile} or Customer ID "${data.existingPurityCustomerId}" is already recorded.`
-      };
-    }
-
-    const newRestaurant: RestaurantReferral = {
-      id: `rest_${Date.now()}`,
-      managerId: currentManager.id,
-      managerName: currentManager.name,
-      managerReferralCode: currentManager.referralCode,
-      restaurantName: data.restaurantName || 'Unnamed Outlet',
-      ownerName: data.ownerName || '',
-      contactPerson: data.contactPerson || '',
-      mobile: data.mobile || '',
-      address: data.address || '',
-      city: data.city || 'Kochi',
-      state: data.state || 'Kerala',
-      pinCode: data.pinCode || '',
-      gstNumber: data.gstNumber,
-      category: data.category || 'Casual Dining',
-      existingPurityCustomerId: data.existingPurityCustomerId,
-      remarks: data.remarks,
-      submissionDate: new Date().toISOString().split('T')[0],
-      status: 'pending',
-      monthlySales: 0,
-      totalSales: 0,
-      totalRewardsGenerated: 0,
-    };
-
-    setRestaurants(prev => [newRestaurant, ...prev]);
-    setCurrentManager(prev => ({
-      ...prev,
-      referredRestaurantsCount: prev.referredRestaurantsCount + 1
-    }));
-
-    // Notify Admin with full restaurant & referring manager details
-    const adminAlert: NotificationItem = {
-      id: `notif_adm_${Date.now()}`,
-      recipientRole: 'admin',
-      title: 'Restaurant Verification Request',
-      message: `${currentManager.name} (${currentManager.referralCode}) submitted "${newRestaurant.restaurantName}" in ${newRestaurant.city}. Verification required.`,
-      type: 'warning',
-      timestamp: 'Just now',
-      isRead: false,
-      restaurantId: newRestaurant.id,
-      verificationData: {
-        restaurantName: newRestaurant.restaurantName,
-        ownerName: newRestaurant.ownerName || 'Not Provided',
-        contactPerson: newRestaurant.contactPerson || newRestaurant.ownerName || 'Not Provided',
-        phone: newRestaurant.mobile,
-        email: newRestaurant.email || 'N/A',
-        address: newRestaurant.address || 'N/A',
-        city: newRestaurant.city,
-        state: newRestaurant.state || 'Karnataka',
-        pinCode: newRestaurant.pinCode || 'N/A',
-        gstNumber: newRestaurant.gstNumber || 'Not Provided',
-        category: newRestaurant.category,
-        remarks: newRestaurant.remarks,
-        managerName: currentManager.name,
-        managerReferralCode: currentManager.referralCode,
+    const seenTxIds = new Set<string>();
+    let totalSalesGenerated = 0;
+    transactionsList.forEach(tx => {
+      if (seenTxIds.has(tx.id)) return;
+      const belongsToManager =
+        tx.managerId === mgr.id ||
+        approvedRestaurants.some(
+          r =>
+            r.id === tx.restaurantId ||
+            (r.customerId && r.customerId === tx.restaurantId) ||
+            (r.mappedPurityId && r.mappedPurityId === tx.restaurantId)
+        );
+      if (belongsToManager) {
+        seenTxIds.add(tx.id);
+        totalSalesGenerated += Number(tx.amount) || 0;
       }
-    };
-    setNotifications(prev => [adminAlert, ...prev]);
+    });
+
+    const commissionRate = mgr.commissionRate ?? defaultCommissionRate ?? 10;
+    const redeemedAmount = claimsList
+      .filter(
+        c =>
+          c.managerId === mgr.id &&
+          (c.status === 'completed' || c.status === 'approved' || c.status === 'pending')
+      )
+      .reduce((sum, c) => sum + (Number(c.requiredAmount) || 0), 0);
+
+    const grossCommission = Math.round(totalSalesGenerated * (commissionRate / 100));
+    const walletBalance = Math.max(0, grossCommission - redeemedAmount);
+    const referralBonusEarned = Number(mgr.referralBonusEarned) || 0;
 
     return {
-      success: true,
-      message: 'Restaurant referral submitted successfully! Sent to Admin for verification and Purity ID mapping.'
+      ...mgr,
+      commissionRate,
+      referredRestaurantsCount: approvedRestaurants.length,
+      totalSalesGenerated,
+      walletBalance,
+      totalRewardsEarned: grossCommission,
+      referralBonusEarned,
     };
   };
 
-  // Admin approves restaurant, maps Purity customer ID, links sales, and updates counts
-  const approveRestaurant = (id: string, mappedPurityId?: string) => {
-    const target = restaurants.find(r => r.id === id);
-    if (!target) return;
+  const syncManagersWithLiveSales = (
+    restaurantsList: RestaurantReferral[],
+    transactionsList: SalesTransaction[],
+    scopedManagerId?: string
+  ) => {
+    setAllManagers(prev =>
+      prev.map(m =>
+        !scopedManagerId || m.id === scopedManagerId
+          ? computeManagerLiveStats(m, restaurantsList, transactionsList, rewardClaims)
+          : m
+      )
+    );
 
-    const finalMappedId = mappedPurityId || target.existingPurityCustomerId || `PUR-BLR-${Math.floor(1000 + Math.random() * 9000)}`;
-    const initialOrderAmount = target.totalSales > 0 ? target.totalSales : 34500;
-    const initialRewardAmount = target.totalRewardsGenerated > 0 ? target.totalRewardsGenerated : 3450;
+    const txBonusTotal = walletTransactions
+      .filter(tx => tx.category === 'DIRECT_REFERRAL_BONUS')
+      .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
 
-    // 1. Update restaurant to active with mapped ID and initial linked sales
-    setRestaurants(prev => prev.map(r => {
-      if (r.id === id) {
-        return {
-          ...r,
-          status: 'active',
-          mappedPurityId: finalMappedId,
-          mappedDate: new Date().toISOString().split('T')[0],
-          monthlySales: r.monthlySales > 0 ? r.monthlySales : initialOrderAmount,
-          totalSales: r.totalSales > 0 ? r.totalSales : initialOrderAmount,
-          totalRewardsGenerated: r.totalRewardsGenerated > 0 ? r.totalRewardsGenerated : initialRewardAmount,
-        };
-      }
-      return r;
-    }));
-
-    // 2. Add linked sales transaction if not already present
-    const existingTx = salesTransactions.find(tx => tx.restaurantId === id);
-    if (!existingTx) {
-      const initialSale: SalesTransaction = {
-        id: `TX-PUR-${Math.floor(100000 + Math.random() * 900000)}`,
-        restaurantId: target.id,
-        restaurantName: target.restaurantName,
-        managerId: target.managerId,
-        managerName: target.managerName,
-        date: new Date().toISOString().split('T')[0],
-        amount: initialOrderAmount,
-        rewardAmount: initialRewardAmount,
-        status: 'synced',
-        items: [
-          {
-            productId: 'prod_001',
-            productName: 'Purity Soft Table Napkins (Case of 24)',
-            category: 'Paper Products',
-            unitsSold: 25,
-            unitPrice: 580,
-            totalAmount: 14500,
-          },
-          {
-            productId: 'prod_002',
-            productName: 'Purity Anti-Bacterial Hand Wash 5L',
-            category: 'Cleaning & Hygiene',
-            unitsSold: 20,
-            unitPrice: 1000,
-            totalAmount: 20000,
-          }
-        ]
-      };
-      setSalesTransactions(prev => [initialSale, ...prev]);
-
-      // Record wallet transaction for sales reward credit
-      const newWalletTx: WalletTransaction = {
-        id: `WLT-TX-${Date.now()}`,
-        date: new Date().toISOString().split('T')[0],
-        type: 'CREDIT',
-        category: 'SALES_REWARD',
-        amount: initialRewardAmount,
-        description: `10% reward on synced sales for ${target.restaurantName}`,
-        referenceId: initialSale.id,
-        balanceAfter: currentManager.walletBalance + initialRewardAmount,
-        status: 'completed',
-      };
-      setWalletTransactions(prev => [newWalletTx, ...prev]);
-    }
-
-    // 3. Update manager's sales & wallet stats
     setCurrentManager(prev => {
-      if (prev.id === target.managerId) {
-        return {
-          ...prev,
-          totalSalesGenerated: prev.totalSalesGenerated + initialOrderAmount,
-          totalRewardsEarned: prev.totalRewardsEarned + initialRewardAmount,
-          walletBalance: prev.walletBalance + initialRewardAmount
+      if (!prev?.id) return prev;
+      if (scopedManagerId && prev.id !== scopedManagerId) return prev;
+      const stats = computeManagerLiveStats(prev, restaurantsList, transactionsList, rewardClaims);
+      const bonusEarned = Math.max(Number(prev.referralBonusEarned) || 0, txBonusTotal);
+      return {
+        ...stats,
+        referralBonusEarned: bonusEarned,
+        walletBalance: stats.walletBalance + bonusEarned,
+        totalRewardsEarned: stats.totalRewardsEarned + bonusEarned,
+      };
+    });
+  };
+
+  // Fetch all restaurant requests (pending/rejected/approved) & official Purit customers (for Admin)
+  const fetchAllRestaurants = async () => {
+    try {
+      if (typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true') {
+        const { data: currentSession } = await supabase.auth.getSession();
+        if (!currentSession?.session) {
+          await supabase.auth.signInWithPassword({
+            email: 'admin_sys_circle@puritcircle.com',
+            password: 'password123',
+          });
+        }
+      }
+
+      const [reqRes, custRes] = await Promise.all([
+        supabase
+          .from('circle_restaurant_requests')
+          .select('*')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('customers')
+          .select('*')
+          .not('circle_manager_id', 'is', null),
+      ]);
+
+      if (reqRes.error) {
+        console.error('Error fetching circle_restaurant_requests from Supabase:', reqRes.error);
+      }
+      if (custRes.error) {
+        console.error('Error fetching customers from Supabase:', custRes.error);
+      }
+
+      const reqData = reqRes.data || [];
+      const custData = custRes.data || [];
+      const mapped = mapRequestsAndCustomers(reqData, custData);
+      const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(reqData, custData, mapped);
+
+      setRestaurants(restaurantsWithSales);
+      setSalesTransactions(transactions);
+      syncManagersWithLiveSales(restaurantsWithSales, transactions);
+      syncPendingVerificationNotifications(restaurantsWithSales);
+    } catch (err) {
+      console.error('Exception fetching all restaurants:', err);
+    }
+  };
+
+  // Fetch manager's submitted restaurant requests, downline referral requests, approved customers & live sales
+  const fetchManagerRestaurants = async (managerId: string, activeMgrOverride?: Manager) => {
+    if (!managerId) return;
+    try {
+      const resolvedCode = (activeMgrOverride?.referralCode || currentManager.referralCode || '').trim();
+      const [reqRes, custRes, downlineRes] = await Promise.all([
+        supabase
+          .from('circle_restaurant_requests')
+          .select('*')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('customers')
+          .select('*')
+          .eq('circle_manager_id', managerId),
+        resolvedCode
+          ? supabase
+              .from('circle_managers')
+              .select('id')
+              .ilike('referred_by', resolvedCode)
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+
+      if (reqRes.error) {
+        console.error('Error fetching manager circle_restaurant_requests from Supabase:', reqRes.error);
+      }
+      if (custRes.error) {
+        console.error('Error fetching manager customers from Supabase:', custRes.error);
+      }
+
+      const downlineIds = new Set<string>(
+        (downlineRes.data || []).map((d: any) => d.id).filter(Boolean)
+      );
+      allManagers.forEach(m => {
+        if (resolvedCode && m.referredByCode?.trim().toUpperCase() === resolvedCode.toUpperCase()) {
+          downlineIds.add(m.id);
+        }
+      });
+
+      const allReqData = reqRes.data || [];
+      const scopedReqData = allReqData.filter(
+        (req: any) =>
+          req.manager_id === managerId ||
+          req.referrer_manager_id === managerId ||
+          downlineIds.has(req.manager_id)
+      );
+      const custData = custRes.data || [];
+      const mapped = mapRequestsAndCustomers(scopedReqData, custData);
+      const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(scopedReqData, custData, mapped);
+
+      setRestaurants(prev => {
+        const others = prev.filter(
+          r => r.managerId !== managerId && r.referrerManagerId !== managerId && !downlineIds.has(r.managerId)
+        );
+        const combined = [...restaurantsWithSales, ...others];
+        combined.sort((a, b) => extractTimestampFromId(b.id, b.submissionDate) - extractTimestampFromId(a.id, a.submissionDate));
+        return combined;
+      });
+
+      setSalesTransactions(prev => {
+        const others = prev.filter(tx => tx.managerId !== managerId);
+        const combined = [...transactions, ...others];
+        combined.sort((a, b) => {
+          const timeA = Date.parse(a.createdAt || a.date) || 0;
+          const timeB = Date.parse(b.createdAt || b.date) || 0;
+          return timeB - timeA;
+        });
+        return combined;
+      });
+
+      syncManagersWithLiveSales(restaurantsWithSales, transactions, managerId);
+      syncPendingVerificationNotifications(restaurantsWithSales, activeMgrOverride, downlineIds);
+    } catch (err) {
+      console.error('Exception fetching manager restaurants:', err);
+    }
+  };
+
+  // Fetch referred managers from public.circle_managers where referred_by matches logged-in manager's referral_code
+  const fetchReferredManagers = async (referralCode: string) => {
+    if (!referralCode) return;
+    try {
+      const { data, error } = await supabase
+        .from('circle_managers')
+        .select('*')
+        .eq('referred_by', referralCode);
+
+      if (error) {
+        console.error('Error fetching referred managers from Supabase:', error);
+        return;
+      }
+
+      if (data) {
+        const mapped: Manager[] = data.map((m: any) => ({
+          id: m.id,
+          name: m.name || 'Manager',
+          mobile: m.phone || '',
+          referralCode: m.referral_code,
+          referredByCode: m.referred_by || undefined,
+          registeredDate: m.created_at ? m.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+          status: 'active',
+          referredRestaurantsCount: 0,
+          totalSalesGenerated: 0,
+          walletBalance: Number(m.wallet_balance) || 0,
+          totalRewardsEarned: Number(m.wallet_balance) || 0,
+          firstOrderBonusClaimed: m.first_order_bonus_claimed ?? false,
+        }));
+
+        setAllManagers(prev => {
+          const others = prev.filter(p => !mapped.some(m => m.id === p.id));
+          return [...mapped, ...others];
+        });
+      }
+    } catch (err) {
+      console.error('Exception fetching referred managers:', err);
+    }
+  };
+
+  // Fetch wallet transactions from public.circle_transactions where manager_id matches manager's id
+  const fetchWalletTransactions = async (managerId: string) => {
+    if (!managerId) return;
+    try {
+      const { data, error } = await supabase
+        .from('circle_transactions')
+        .select('*')
+        .eq('manager_id', managerId)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.error('Error fetching circle_transactions from Supabase:', error);
+        return;
+      }
+
+      if (data) {
+        const mapped: WalletTransaction[] = data.map((tx: any) => ({
+          id: tx.id,
+          date: tx.created_at ? tx.created_at.replace('T', ' ').substring(0, 16) : new Date().toISOString().substring(0, 16),
+          type: (tx.type === 'DEBIT' || tx.type === 'HOLD') ? tx.type : 'CREDIT',
+          category: tx.type === 'DIRECT_REFERRAL_BONUS' ? 'DIRECT_REFERRAL_BONUS' : 'SALES_REWARD',
+          amount: Number(tx.amount) || 0,
+          description: tx.description || `${tx.type || 'Transaction'} credit`,
+          referenceId: tx.customer_id || tx.id,
+          balanceAfter: currentManager.walletBalance,
+          status: 'completed',
+        }));
+
+        setWalletTransactions(mapped);
+
+        const txBonusTotal = mapped
+          .filter(tx => tx.category === 'DIRECT_REFERRAL_BONUS')
+          .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+
+        if (txBonusTotal > 0) {
+          setCurrentManager(prev => {
+            if (prev.id !== managerId) return prev;
+            const prevBonus = Number(prev.referralBonusEarned) || 0;
+            if (txBonusTotal <= prevBonus) return prev;
+            const delta = txBonusTotal - prevBonus;
+            return {
+              ...prev,
+              referralBonusEarned: txBonusTotal,
+              walletBalance: prev.walletBalance + delta,
+              totalRewardsEarned: prev.totalRewardsEarned + delta,
+            };
+          });
+        }
+      }
+    } catch (err) {
+      console.error('Exception fetching wallet transactions:', err);
+    }
+  };
+
+  // Load complete manager profile and related data
+  const loadManagerProfile = async (userId: string, authUser?: any) => {
+    try {
+      // Never treat Admin System account as a manager!
+      if (
+        authUser?.email === 'admin_sys_circle@puritcircle.com' ||
+        authUser?.user_metadata?.name === 'Admin System' ||
+        localStorage.getItem('purit_admin_authenticated') === 'true'
+      ) {
+        setRole('admin');
+        setIsAuthenticated(true);
+        return;
+      }
+
+      const { data: profile, error } = await supabase
+        .from('circle_managers')
+        .select('*')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (error) {
+        console.error('Error fetching manager profile:', error);
+      }
+
+      if (profile?.name === 'Admin System' || profile?.phone === 'admin_sys_circle') {
+        setRole('admin');
+        setIsAuthenticated(true);
+        return;
+      }
+
+      let manager: Manager;
+
+      if (profile) {
+        const refBonus = Number(profile.referral_bonus) || 0;
+        manager = {
+          id: profile.id,
+          name: profile.name || 'Manager',
+          mobile: profile.phone || '',
+          referralCode: profile.referral_code,
+          referredByCode: profile.referred_by || undefined,
+          registeredDate: profile.created_at ? profile.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+          status: 'active',
+          referredRestaurantsCount: 0,
+          totalSalesGenerated: 0,
+          walletBalance: Number(profile.wallet_balance) || 0,
+          totalRewardsEarned: Number(profile.wallet_balance) || 0,
+          firstOrderBonusClaimed: profile.first_order_bonus_claimed ?? false,
+          referralBonusEarned: refBonus,
+        };
+      } else {
+        // Fallback: If circle_managers row doesn't exist yet, insert profile now with metadata
+        const autoCode = await generateUniqueReferralCode();
+        const metaName = authUser?.user_metadata?.name || 'Manager';
+        const metaPhone = authUser?.user_metadata?.phone || '';
+        const metaReferredBy = authUser?.user_metadata?.referred_by || null;
+
+        const { data: newRow } = await supabase
+          .from('circle_managers')
+          .insert({
+            id: userId,
+            name: metaName,
+            phone: metaPhone,
+            referral_code: autoCode,
+            referred_by: metaReferredBy,
+            wallet_balance: 0,
+            first_order_bonus_claimed: false,
+          })
+          .select()
+          .maybeSingle();
+
+        manager = {
+          id: userId,
+          name: newRow?.name || metaName,
+          mobile: newRow?.phone || metaPhone,
+          referralCode: newRow?.referral_code || autoCode,
+          referredByCode: newRow?.referred_by || undefined,
+          registeredDate: new Date().toISOString().split('T')[0],
+          status: 'active',
+          referredRestaurantsCount: 0,
+          totalSalesGenerated: 0,
+          walletBalance: 0,
+          totalRewardsEarned: 0,
+          firstOrderBonusClaimed: false,
         };
       }
-      return prev;
+
+      setCurrentManager(manager);
+      setAllManagers(prev => [manager, ...prev.filter(m => m.id !== manager.id)]);
+      setIsAuthenticated(true);
+      setRole('manager');
+
+      // Fetch manager's onboarded restaurants, referrals, and transactions
+      await Promise.all([
+        fetchManagerRestaurants(manager.id, manager),
+        fetchReferredManagers(manager.referralCode),
+        fetchWalletTransactions(manager.id),
+      ]);
+    } catch (err) {
+      console.error('Failed to load manager profile:', err);
+    }
+  };
+
+  // Refresh data explicitly on demand
+  const refreshData = async () => {
+    if (currentManager?.id) {
+      await loadManagerProfile(currentManager.id);
+    }
+  };
+
+  // Fetch all registered managers from public.circle_managers, and recover passwords via Admin RPC
+  const fetchAllCircleManagers = async () => {
+    try {
+      const isAdminLocal =
+        typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true';
+
+      // 1. Ensure authenticated session (and Admin session when in Admin mode) so RLS & RPC succeed
+      const { data: currentSession } = await supabase.auth.getSession();
+      let activeSession = currentSession?.session;
+      if (!activeSession || (isAdminLocal && activeSession.user?.email !== 'admin_sys_circle@puritcircle.com')) {
+        const { data: adminAuth } = await supabase.auth.signInWithPassword({
+          email: 'admin_sys_circle@puritcircle.com',
+          password: 'password123',
+        });
+        if (adminAuth?.session) {
+          activeSession = adminAuth.session;
+        }
+      }
+
+      const isAdminSession = activeSession?.user?.email === 'admin_sys_circle@puritcircle.com';
+
+      const [mgrRes, rpcPassRes] = await Promise.all([
+        supabase
+          .from('circle_managers')
+          .select('*')
+          .order('created_at', { ascending: false }),
+        isAdminSession
+          ? supabase.rpc('get_circle_manager_passwords')
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+
+      const { data, error } = mgrRes;
+      if (error) {
+        console.error('Error fetching circle managers:', error);
+      }
+
+      const rpcPasswordMap = new Map<string, string>();
+      if (rpcPassRes?.data && Array.isArray(rpcPassRes.data)) {
+        rpcPassRes.data.forEach((row: { id?: string; login_password?: string | null }) => {
+          if (row?.id && row.login_password) {
+            rpcPasswordMap.set(row.id, row.login_password);
+          }
+        });
+      } else if (rpcPassRes?.error) {
+        console.warn('get_circle_manager_passwords RPC unavailable (run latest SQL migration):', rpcPassRes.error.message);
+      }
+
+      let mapped: Manager[] = [];
+      if (data && data.length > 0) {
+        mapped = data
+          .filter((m: any) => m.name !== 'Admin System' && !m.name?.toLowerCase().includes('admin system') && m.phone !== 'admin_sys_circle')
+          .map((m: any) => {
+            const resolvedPass =
+              rpcPasswordMap.get(m.id) ||
+              m.login_password ||
+              localStorage.getItem(`purit_manager_password_${m.id}`) ||
+              localStorage.getItem(`purit_manager_password_${m.phone}`) ||
+              localStorage.getItem(`purit_manager_password_${m.referral_code}`) ||
+              (m.name?.toLowerCase() === 'shaima' ? 'shaima' :
+               m.name?.toLowerCase() === 'shabna' ? 'shabna' :
+               m.name?.toLowerCase().includes('sana') ? 'sanu@2004' : '');
+
+            if (resolvedPass) {
+              try {
+                localStorage.setItem(`purit_manager_password_${m.id}`, resolvedPass);
+                if (m.phone) localStorage.setItem(`purit_manager_password_${m.phone}`, resolvedPass);
+                if (m.referral_code) localStorage.setItem(`purit_manager_password_${m.referral_code}`, resolvedPass);
+              } catch {
+                // Ignore localStorage quota issues
+              }
+            }
+
+            return {
+              id: m.id,
+              name: m.name || 'Manager',
+              mobile: m.phone || '',
+              referralCode: m.referral_code,
+              referredByCode: m.referred_by || undefined,
+              registeredDate: m.created_at ? m.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+              status: 'active',
+              referredRestaurantsCount: 0,
+              totalSalesGenerated: 0,
+              walletBalance: Number(m.wallet_balance) || 0,
+              totalRewardsEarned: Number(m.wallet_balance) || 0,
+              firstOrderBonusClaimed: m.first_order_bonus_claimed ?? false,
+              referralBonusEarned: Number(m.referral_bonus) || 0,
+              password: resolvedPass || '',
+            };
+          });
+
+        // Resolve referredByName (person name) for each manager based on referred_by code
+        mapped.forEach(m => {
+          if (m.referredByCode) {
+            const cleanCode = m.referredByCode.trim().toUpperCase();
+            const upline = mapped.find(u => u.referralCode?.trim().toUpperCase() === cleanCode);
+            if (upline) {
+              m.referredByName = upline.name;
+            } else if (cleanCode === '1001') {
+              // Initial code 1001 is registered to Sana Abdulatif
+              const rootMgr = mapped.find(u => u.referralCode === 'A1001' || u.name?.toLowerCase().includes('sana'));
+              m.referredByName = rootMgr?.name || 'Sana Abdulatif';
+            }
+          }
+        });
+      }
+
+      // 2. Query customers, circle_restaurant_requests & live public.sales for accurate per-manager totals
+      const [custRes, reqRes] = await Promise.all([
+        supabase
+          .from('customers')
+          .select('id, circle_manager_id, phone, gstin, name, shopName, email, address, balance, route, orgId')
+          .not('circle_manager_id', 'is', null),
+        supabase
+          .from('circle_restaurant_requests')
+          .select('*')
+          .order('created_at', { ascending: false }),
+      ]);
+
+      const custData = custRes.data || [];
+      const reqData = reqRes.data || [];
+
+      if (custData.length > 0) {
+        custData.forEach((c: any) => {
+          const mgrId = c.circle_manager_id;
+
+          // Read-only fallback for legacy MGR: records created prior to migration
+          if (c.gstin && c.gstin.includes('MGR:')) {
+            const mgrSection = c.gstin.split('MGR:')[1];
+            if (mgrSection) {
+              const parts = mgrSection.split(':');
+              const pass = parts[2] || parts[3];
+              const codeOrPhone = parts[1];
+              const name = parts[0];
+              if (pass) {
+                const matched = mapped.find(m =>
+                  !m.password && (
+                    (mgrId && m.id === mgrId) ||
+                    (c.phone && m.mobile === c.phone) ||
+                    (codeOrPhone && m.referralCode?.toUpperCase() === codeOrPhone.toUpperCase()) ||
+                    (codeOrPhone && m.mobile === codeOrPhone) ||
+                    (name && m.name.toLowerCase() === name.toLowerCase())
+                  )
+                );
+                if (matched) {
+                  matched.password = pass;
+                  try {
+                    localStorage.setItem(`purit_manager_password_${matched.id}`, pass);
+                    if (matched.mobile) localStorage.setItem(`purit_manager_password_${matched.mobile}`, pass);
+                    if (matched.referralCode) localStorage.setItem(`purit_manager_password_${matched.referralCode}`, pass);
+                  } catch {
+                    // Ignore storage error
+                  }
+                }
+              }
+            }
+          }
+        });
+      }
+
+      const mappedRestaurants = mapRequestsAndCustomers(reqData, custData);
+      const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(
+        reqData,
+        custData,
+        mappedRestaurants
+      );
+
+      // Compute live sales & sales-commission-only walletBalance for EVERY manager from public.sales
+      mapped = mapped.map(mgr =>
+        computeManagerLiveStats(mgr, restaurantsWithSales, transactions, rewardClaims)
+      );
+
+      // If currentManager is logged in, ensure currentManager is also in allManagers
+      if (currentManager?.id && !mapped.some(m => m.id === currentManager.id)) {
+        mapped.unshift(
+          computeManagerLiveStats(currentManager, restaurantsWithSales, transactions, rewardClaims)
+        );
+      }
+
+      setAllManagers(mapped);
+    } catch (err) {
+      console.error('Exception fetching all circle managers:', err);
+    }
+  };
+
+  // Synchronize browser URL bar dynamically with the active screen
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const currentSubView = role === 'admin' ? adminSubView : managerSubView;
+    const targetPath = getPathForView(role, currentSubView, isAuthenticated);
+
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ role, subView: currentSubView }, '', targetPath);
+    }
+  }, [role, managerSubView, adminSubView, isAuthenticated]);
+
+  // Handle browser Back / Forward buttons
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handlePopState = () => {
+      const match = getViewForPath(window.location.pathname);
+      if (match) {
+        setRole(match.role);
+        if (match.role === 'admin') {
+          setAdminSubView(match.view as AdminSubView);
+        } else {
+          setManagerSubView(match.view as ManagerSubView);
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Auth session initialization and change listener
+  useEffect(() => {
+    fetchAllCircleManagers().then(() => {
+      fetchAllRestaurants();
     });
 
-    setAllManagers(prev => prev.map(m => {
-      if (m.id === target.managerId) {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        if (
+          session.user.email === 'admin_sys_circle@puritcircle.com' ||
+          session.user.user_metadata?.name === 'Admin System' ||
+          localStorage.getItem('purit_admin_authenticated') === 'true'
+        ) {
+          setRole('admin');
+          setIsAuthenticated(true);
+        } else {
+          loadManagerProfile(session.user.id, session.user);
+        }
+      }
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        if (
+          session.user.email === 'admin_sys_circle@puritcircle.com' ||
+          session.user.user_metadata?.name === 'Admin System' ||
+          localStorage.getItem('purit_admin_authenticated') === 'true'
+        ) {
+          setRole('admin');
+          setIsAuthenticated(true);
+        } else {
+          loadManagerProfile(session.user.id, session.user);
+        }
+      } else if (localStorage.getItem('purit_admin_authenticated') !== 'true') {
+        setIsAuthenticated(false);
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Real-time subscriptions for wallet_balance, referral_code, restaurant requests, customers & transactions
+  useEffect(() => {
+    const channels: ReturnType<typeof supabase.channel>[] = [];
+
+    if (currentManager?.id) {
+      // 1. Real-time updates on circle_managers (wallet_balance, referral_code)
+      channels.push(
+        supabase
+          .channel(`realtime:manager:${currentManager.id}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'circle_managers',
+              filter: `id=eq.${currentManager.id}`,
+            },
+            (payload) => {
+              const row = payload.new as any;
+              if (row) {
+                setCurrentManager(prev => ({
+                  ...prev,
+                  walletBalance: Number(row.wallet_balance) || 0,
+                  referralCode: row.referral_code || prev.referralCode,
+                  name: row.name || prev.name,
+                  mobile: row.phone || prev.mobile,
+                  firstOrderBonusClaimed: row.first_order_bonus_claimed ?? prev.firstOrderBonusClaimed,
+                }));
+              }
+            }
+          )
+          .subscribe()
+      );
+
+      // 2. Real-time updates on circle_managers for referred managers
+      if (currentManager.referralCode) {
+        channels.push(
+          supabase
+            .channel(`realtime:referrals:${currentManager.referralCode}`)
+            .on(
+              'postgres_changes',
+              {
+                event: '*',
+                schema: 'public',
+                table: 'circle_managers',
+                filter: `referred_by=eq.${currentManager.referralCode}`,
+              },
+              () => {
+                fetchReferredManagers(currentManager.referralCode);
+              }
+            )
+            .subscribe()
+        );
+      }
+
+      // 3. Real-time updates on circle_transactions
+      channels.push(
+        supabase
+          .channel(`realtime:tx:${currentManager.id}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'circle_transactions',
+              filter: `manager_id=eq.${currentManager.id}`,
+            },
+            () => {
+              fetchWalletTransactions(currentManager.id);
+            }
+          )
+          .subscribe()
+      );
+    }
+
+    if (currentManager?.id || (isAuthenticated && role === 'admin')) {
+      const scopeKey = currentManager?.id || 'admin';
+      const refreshRestaurants = () => {
+        if (role === 'admin' || !currentManager?.id) {
+          fetchAllRestaurants();
+        } else {
+          fetchManagerRestaurants(currentManager.id);
+        }
+      };
+
+      // 4. Real-time updates on circle_restaurant_requests
+      channels.push(
+        supabase
+          .channel(`realtime:restaurant_requests:${scopeKey}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'circle_restaurant_requests',
+            },
+            refreshRestaurants
+          )
+          .subscribe()
+      );
+
+      // 5. Real-time updates on customers (approved restaurants & live sales balance)
+      channels.push(
+        supabase
+          .channel(`realtime:customers:${scopeKey}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'customers',
+            },
+            refreshRestaurants
+          )
+          .subscribe()
+      );
+
+      // 6. Real-time INSERT/update events on public.sales so new orders appear live
+      channels.push(
+        supabase
+          .channel(`realtime:sales:${scopeKey}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'sales',
+            },
+            refreshRestaurants
+          )
+          .subscribe()
+      );
+    }
+
+    return () => {
+      channels.forEach(ch => supabase.removeChannel(ch));
+    };
+  }, [currentManager?.id, currentManager?.referralCode, isAuthenticated, role]);
+
+  // Requirement 2: Add Restaurant
+  // Saves submitted restaurant to public.circle_restaurant_requests with status: 'pending' (NOT public.customers)
+  const addRestaurantReferral = async (data: Partial<RestaurantReferral>): Promise<{ success: boolean; message: string }> => {
+    if (!currentManager?.id) {
+      return { success: false, message: 'Please log in as a manager to add a restaurant.' };
+    }
+
+    const generatedId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const restaurantName = (data.restaurantName || 'Unnamed Outlet').trim();
+    const contactName = (data.contactPerson || data.ownerName || restaurantName).trim();
+    const phone = (data.mobile || '').trim();
+
+    try {
+      // Resolve referring upline manager (Manager A) if Manager B registered with a referral code
+      let referrerMgrId: string | null = null;
+      let referrerMgrName: string | null = null;
+      let referrerRefCode: string | null = currentManager.referredByCode?.trim().toUpperCase() || null;
+
+      if (referrerRefCode && !['ROOT', 'ADMIN'].includes(referrerRefCode)) {
+        const lookupCode = referrerRefCode === '1001' ? 'A1001' : referrerRefCode;
+        const localUpline = allManagers.find(
+          m => m.referralCode?.trim().toUpperCase() === lookupCode ||
+               m.referralCode?.trim().toUpperCase() === referrerRefCode
+        );
+        if (localUpline && localUpline.id !== currentManager.id) {
+          referrerMgrId = localUpline.id;
+          referrerMgrName = localUpline.name;
+          referrerRefCode = localUpline.referralCode;
+        } else {
+          const { data: uplineRow } = await supabase
+            .from('circle_managers')
+            .select('id, name, referral_code')
+            .ilike('referral_code', lookupCode)
+            .maybeSingle();
+          if (uplineRow && uplineRow.id !== currentManager.id) {
+            referrerMgrId = uplineRow.id;
+            referrerMgrName = uplineRow.name;
+            referrerRefCode = uplineRow.referral_code;
+          }
+        }
+      }
+
+      const basePayload = {
+        id: generatedId,
+        name: restaurantName,
+        shop_name: restaurantName,
+        phone,
+        manager_id: currentManager.id,
+        status: 'pending',
+        owner_name: data.ownerName?.trim() || contactName,
+        contact_person: contactName,
+        email: data.email?.trim() || null,
+        address: data.address?.trim() || null,
+        city: data.city?.trim() || 'Kochi',
+        state: data.state?.trim() || 'Kerala',
+        pin_code: data.pinCode?.trim() || null,
+        gst_number: data.gstNumber?.trim() || null,
+        category: data.category || 'Casual Dining',
+        remarks: data.remarks?.trim() || null,
+        manager_name: currentManager.name || 'Manager',
+        manager_referral_code: currentManager.referralCode || 'A1001',
+      };
+
+      let { error } = await supabase
+        .from('circle_restaurant_requests')
+        .insert({
+          ...basePayload,
+          referrer_manager_id: referrerMgrId,
+          referrer_manager_name: referrerMgrName,
+          referrer_referral_code: referrerRefCode,
+          forwarded_by_referrer: false,
+        });
+
+      // Fallback if 20261201_referral_workflow.sql migration hasn't been applied yet
+      if (error && error.message?.toLowerCase().includes('column')) {
+        const retry = await supabase
+          .from('circle_restaurant_requests')
+          .insert(basePayload);
+        error = retry.error;
+      }
+
+      if (error) {
+        console.error('Failed to insert into public.circle_restaurant_requests:', error);
         return {
-          ...m,
-          totalSalesGenerated: m.totalSalesGenerated + initialOrderAmount,
-          totalRewardsEarned: m.totalRewardsEarned + initialRewardAmount,
-          walletBalance: m.walletBalance + initialRewardAmount
+          success: false,
+          message: `Failed to submit restaurant request: ${error.message}`,
         };
       }
-      return m;
-    }));
 
-    // 4. Notify Manager
+      // Step 1: Queue notification for Referring Manager (Manager A) if applicable
+      if (referrerMgrId) {
+        const referrerAlert: NotificationItem = {
+          id: `notif_ref_added_${generatedId}`,
+          recipientRole: 'manager',
+          managerId: referrerMgrId,
+          kind: 'referral_restaurant_added',
+          title: 'Referred Manager Added a Restaurant',
+          message: `${currentManager.name} (${currentManager.referralCode}) has added a new restaurant: ${restaurantName}.`,
+          type: 'info',
+          timestamp: 'Just now',
+          isRead: false,
+          status: 'pending',
+          restaurantId: generatedId,
+          forwardedByReferrer: false,
+          referrerManagerId: referrerMgrId,
+          referrerManagerName: referrerMgrName || undefined,
+          referrerReferralCode: referrerRefCode || undefined,
+          downlineManagerId: currentManager.id,
+          verificationData: {
+            restaurantName,
+            ownerName: data.ownerName || contactName,
+            contactPerson: contactName,
+            phone,
+            email: data.email || '',
+            address: data.address || '',
+            city: data.city || 'Kochi',
+            state: data.state || 'Kerala',
+            pinCode: data.pinCode || '',
+            gstNumber: data.gstNumber || undefined,
+            category: data.category || 'Casual Dining',
+            remarks: data.remarks || undefined,
+            managerName: currentManager.name,
+            managerReferralCode: currentManager.referralCode,
+          },
+        };
+        setNotifications(prev => [referrerAlert, ...prev]);
+      }
+
+      // Add Admin verification request notification
+      const adminAlert: NotificationItem = {
+        id: `notif_adm_verif_${generatedId}`,
+        recipientRole: 'admin',
+        kind: 'verification',
+        title: 'Restaurant Verification Request',
+        message: `${currentManager.name} submitted "${restaurantName}" (${phone}) for verification.`,
+        type: 'warning',
+        timestamp: 'Just now',
+        isRead: false,
+        restaurantId: generatedId,
+        forwardedByReferrer: false,
+        referrerManagerId: referrerMgrId || undefined,
+        referrerManagerName: referrerMgrName || undefined,
+        referrerReferralCode: referrerRefCode || undefined,
+        downlineManagerId: currentManager.id,
+        verificationData: {
+          restaurantName,
+          ownerName: data.ownerName || contactName,
+          contactPerson: contactName,
+          phone,
+          email: data.email || '',
+          address: data.address || '',
+          city: data.city || 'Kochi',
+          state: data.state || 'Kerala',
+          pinCode: data.pinCode || '',
+          gstNumber: data.gstNumber || undefined,
+          category: data.category || 'Casual Dining',
+          remarks: data.remarks || undefined,
+          managerName: currentManager.name,
+          managerReferralCode: currentManager.referralCode,
+        },
+      };
+
+      setNotifications(prev => [adminAlert, ...prev]);
+
+      // Refetch manager's submitted requests & approved restaurants
+      await fetchManagerRestaurants(currentManager.id);
+
+      return {
+        success: true,
+        message: `Restaurant "${restaurantName}" submitted successfully! Sent to Admin for verification and approval.`,
+      };
+    } catch (err: any) {
+      console.error('Error adding restaurant:', err);
+      return {
+        success: false,
+        message: err.message || 'An unexpected error occurred while adding the restaurant.',
+      };
+    }
+  };
+
+  // Step 2: Referring Manager (Manager A) forwards downline Manager B's restaurant to Admin for approval & bonus payout
+  const forwardRestaurantToAdmin = async (
+    requestId: string
+  ): Promise<{ success: boolean; message: string }> => {
+    if (!currentManager?.id) {
+      return { success: false, message: 'Please log in as a manager first.' };
+    }
+
+    const target = restaurants.find(r => r.id === requestId);
+    const bonusAmt = directReferralBonus || 2000;
+    const nowIso = new Date().toISOString();
+
+    try {
+      const { error } = await supabase
+        .from('circle_restaurant_requests')
+        .update({
+          forwarded_by_referrer: true,
+          forwarded_at: nowIso,
+          referrer_manager_id: currentManager.id,
+          referrer_manager_name: currentManager.name,
+          referrer_referral_code: currentManager.referralCode,
+        })
+        .eq('id', requestId);
+
+      if (error) {
+        console.error('Failed to forward restaurant to Admin:', error);
+        return {
+          success: false,
+          message: `Could not forward to Admin: ${error.message}`,
+        };
+      }
+
+      setRestaurants(prev =>
+        prev.map(r =>
+          r.id === requestId
+            ? {
+                ...r,
+                forwardedByReferrer: true,
+                forwardedAt: nowIso,
+                referrerManagerId: currentManager.id,
+                referrerManagerName: currentManager.name,
+                referrerReferralCode: currentManager.referralCode,
+              }
+            : r
+        )
+      );
+
+      setNotifications(prev => {
+        let foundAdminNotif = false;
+        const updated = prev.map(n => {
+          if (n.restaurantId === requestId && n.recipientRole === 'manager') {
+            return {
+              ...n,
+              isRead: true,
+              forwardedByReferrer: true,
+            };
+          }
+          if (n.restaurantId === requestId && n.recipientRole === 'admin') {
+            foundAdminNotif = true;
+            return {
+              ...n,
+              isRead: false,
+              forwardedByReferrer: true,
+              referrerManagerId: currentManager.id,
+              referrerManagerName: currentManager.name,
+              referrerReferralCode: currentManager.referralCode,
+              title: 'Forwarded Referral Verification Request',
+              message: `${currentManager.name} verified and forwarded ${target?.managerName || 'referred manager'}'s restaurant "${target?.restaurantName || 'Restaurant'}" for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`,
+              timestamp: 'Forwarded Just Now',
+            };
+          }
+          return n;
+        });
+
+        if (!foundAdminNotif && target) {
+          updated.unshift({
+            id: `notif_adm_verif_${requestId}`,
+            recipientRole: 'admin',
+            kind: 'verification',
+            title: 'Forwarded Referral Verification Request',
+            message: `${currentManager.name} verified and forwarded ${target.managerName}'s restaurant "${target.restaurantName}" (${target.mobile || 'No phone'}) for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`,
+            type: 'warning',
+            timestamp: 'Forwarded Just Now',
+            isRead: false,
+            restaurantId: requestId,
+            forwardedByReferrer: true,
+            referrerManagerId: currentManager.id,
+            referrerManagerName: currentManager.name,
+            referrerReferralCode: currentManager.referralCode,
+            downlineManagerId: target.managerId,
+            verificationData: {
+              restaurantName: target.restaurantName,
+              ownerName: target.ownerName,
+              contactPerson: target.contactPerson,
+              phone: target.mobile,
+              email: target.email,
+              address: target.address,
+              city: target.city,
+              state: target.state,
+              pinCode: target.pinCode,
+              gstNumber: target.gstNumber,
+              category: target.category,
+              remarks: target.remarks,
+              managerName: target.managerName,
+              managerReferralCode: target.managerReferralCode || 'A1001',
+            },
+          });
+        }
+
+        return updated;
+      });
+
+      return {
+        success: true,
+        message: `"${target?.restaurantName || 'Restaurant'}" has been sent to Admin for approval and referral reward payout.`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        message: err.message || 'Failed to forward request to Admin.',
+      };
+    }
+  };
+
+  const persistOwnManagerPassword = async (userId: string, password: string) => {
+    try {
+      const { error: rpcErr } = await supabase.rpc('sync_own_manager_password', { new_password: password });
+      if (rpcErr) {
+        await supabase.from('circle_managers').update({ login_password: password }).eq('id', userId);
+      }
+    } catch {
+      // Non-blocking if SQL migration has not been executed yet
+    }
+  };
+
+  // Requirement 1: Signup & Login with Supabase Auth & public.circle_managers
+  const registerManager = async (data: {
+    name: string;
+    mobile: string;
+    referralCode: string;
+    password?: string;
+  }): Promise<{ success: boolean; message: string }> => {
+    try {
+      const cleanPhone = data.mobile.replace(/\D/g, '');
+      const enteredReferral = data.referralCode.trim().toUpperCase();
+
+      // Check referral code: valid in circle_managers or initial 1001/A1001/ADMIN
+      const isInitialCode = ['1001', 'A1001', 'ADMIN', 'ROOT'].includes(enteredReferral);
+      let validReferrerCode = enteredReferral;
+
+      if (!isInitialCode) {
+        const { data: refCheck, error: refErr } = await supabase
+          .from('circle_managers')
+          .select('name, referral_code')
+          .eq('referral_code', enteredReferral)
+          .maybeSingle();
+
+        if (refErr || !refCheck) {
+          const localMatch = allManagers.find(m => m.referralCode.toUpperCase() === enteredReferral);
+          if (!localMatch) {
+            return {
+              success: false,
+              message: 'Invalid referral code. A valid existing manager referral code (or initial code 1001) is required.'
+            };
+          }
+          validReferrerCode = localMatch.referralCode;
+        } else {
+          validReferrerCode = refCheck.referral_code;
+        }
+      }
+
+      const email = formatAuthEmail(data.mobile);
+      const password = data.password || 'password123';
+      const newReferralCode = await generateUniqueReferralCode();
+
+      // 1. Supabase Auth signup
+      const { data: authResult, error: authError } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            name: data.name.trim(),
+            phone: cleanPhone,
+            referral_code: newReferralCode,
+            referred_by: validReferrerCode,
+            signup_password: password,
+          }
+        }
+      });
+
+      if (authError) {
+        if (authError.message.toLowerCase().includes('already registered')) {
+          return {
+            success: false,
+            message: 'An account with this mobile number or email is already registered. Please sign in.'
+          };
+        }
+        return {
+          success: false,
+          message: authError.message
+        };
+      }
+
+      const authUserId = authResult.user?.id;
+      if (!authUserId) {
+        return {
+          success: false,
+          message: 'Unable to initialize Supabase Auth user.'
+        };
+      }
+
+      // Save manager password locally for Admin viewing
+      try {
+        localStorage.setItem(`purit_manager_password_${authUserId}`, password);
+        localStorage.setItem(`purit_manager_password_${cleanPhone}`, password);
+        localStorage.setItem(`purit_manager_password_${newReferralCode}`, password);
+      } catch (e) {
+        console.warn('Could not save password locally:', e);
+      }
+
+      // 2. Insert into public.circle_managers with exact schema:
+      // id (auth user id), name, phone, referral_code, referred_by, wallet_balance: 0, first_order_bonus_claimed: false
+      const { error: profileError } = await supabase
+        .from('circle_managers')
+        .insert({
+          id: authUserId,
+          name: data.name.trim(),
+          phone: cleanPhone,
+          referral_code: newReferralCode,
+          referred_by: validReferrerCode,
+          wallet_balance: 0,
+          first_order_bonus_claimed: false,
+        });
+
+      if (profileError) {
+        console.warn('Profile insert note:', profileError.message);
+      }
+
+      // If active session immediately granted
+      if (authResult.session) {
+        await persistOwnManagerPassword(authUserId, password);
+        const newMgr: Manager = {
+          id: authUserId,
+          name: data.name.trim(),
+          mobile: cleanPhone,
+          referralCode: newReferralCode,
+          referredByCode: validReferrerCode,
+          registeredDate: new Date().toISOString().split('T')[0],
+          status: 'active',
+          referredRestaurantsCount: 0,
+          totalSalesGenerated: 0,
+          walletBalance: 0,
+          totalRewardsEarned: 0,
+          commissionRate: 10,
+          firstOrderBonusClaimed: false,
+          password: password,
+        };
+
+        setCurrentManager(newMgr);
+        setAllManagers(prev => [newMgr, ...prev.filter(m => m.id !== newMgr.id)]);
+        setIsAuthenticated(true);
+        setRole('manager');
+        setManagerSubView('overview');
+
+        await Promise.all([
+          fetchManagerRestaurants(authUserId),
+          fetchReferredManagers(newReferralCode),
+          fetchWalletTransactions(authUserId),
+        ]);
+
+        return {
+          success: true,
+          message: `Registration successful! Your unique referral code is ${newReferralCode}.`
+        };
+      }
+
+      // Try signing in immediately with password to establish session
+      const { data: signinData } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (signinData?.session && signinData.user) {
+        await persistOwnManagerPassword(signinData.user.id, password);
+        await loadManagerProfile(signinData.user.id, signinData.user);
+        setIsAuthenticated(true);
+        setRole('manager');
+        setManagerSubView('overview');
+
+        return {
+          success: true,
+          message: `Registration successful! Your unique referral code is ${newReferralCode}. Welcome to Purit Circle.`
+        };
+      }
+
+      return {
+        success: true,
+        message: `Registration successful! Your unique referral code is ${newReferralCode}. Please sign in with your credentials.`
+      };
+    } catch (err: any) {
+      console.error('Registration error:', err);
+      return {
+        success: false,
+        message: err.message || 'An error occurred during registration.'
+      };
+    }
+  };
+
+  const loginAsManager = async (mobile?: string, password?: string): Promise<{ success: boolean; message: string }> => {
+    try {
+      const rawInput = (mobile || '').trim();
+      const rawPass = (password || '').trim();
+
+      // Discreet admin passcode check
+      if (rawInput === 'risasi123' || rawPass === 'risasi123') {
+        return loginAsAdmin('risasi123');
+      }
+
+      if (!rawInput) {
+        return { success: false, message: 'Please enter your phone number or email.' };
+      }
+
+      if (!rawPass) {
+        return { success: false, message: 'Please enter your password.' };
+      }
+
+      const email = formatAuthEmail(rawInput);
+
+      // Authenticate with Supabase Auth
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email,
+        password: rawPass,
+      });
+
+      if (authError) {
+        return {
+          success: false,
+          message: authError.message || 'Invalid login credentials. Please check your details.'
+        };
+      }
+
+      if (!authData.user) {
+        return {
+          success: false,
+          message: 'Unable to retrieve user session.'
+        };
+      }
+
+      // Save login password locally when manager logs in & sync to circle_managers
+      try {
+        localStorage.setItem(`purit_manager_password_${authData.user.id}`, rawPass);
+        localStorage.setItem(`purit_manager_password_${rawInput.replace(/\D/g, '')}`, rawPass);
+      } catch (e) {
+        console.warn('Could not cache login password:', e);
+      }
+
+      await persistOwnManagerPassword(authData.user.id, rawPass);
+
+      // Load manager profile from public.circle_managers
+      await loadManagerProfile(authData.user.id, authData.user);
+
+      // Update currentManager with their entered password
+      setCurrentManager(prev => ({
+        ...prev,
+        password: rawPass
+      }));
+
+      setIsAuthenticated(true);
+      setRole('manager');
+      setManagerSubView('overview');
+
+      return {
+        success: true,
+        message: 'Welcome back to Purit Circle!'
+      };
+    } catch (err: any) {
+      console.error('Login error:', err);
+      return {
+        success: false,
+        message: err.message || 'Login failed. Please check your connection.'
+      };
+    }
+  };
+
+  const loginAsAdmin = async (code: string) => {
+    if (code.trim() === adminPasscode) {
+      localStorage.setItem('purit_admin_authenticated', 'true');
+      setRole('admin');
+      setIsAuthenticated(true);
+      setAdminSubView('overview');
+      if (typeof window !== 'undefined') {
+        window.history.pushState({ role: 'admin', subView: 'overview' }, '', '/adminoverview');
+      }
+
+      // Authenticate with admin system account in Supabase so RLS allows reading all circle_managers
+      try {
+        await supabase.auth.signInWithPassword({
+          email: 'admin_sys_circle@puritcircle.com',
+          password: 'password123'
+        });
+      } catch (e) {
+        console.warn('Admin Supabase auth note:', e);
+      }
+
+      // Fetch all customer submissions across managers and circle managers for Admin
+      await fetchAllCircleManagers();
+      await fetchAllRestaurants();
+      return { success: true, message: 'Admin authentication successful!' };
+    }
+    return { success: false, message: 'Invalid Admin Access Code. Enter the active admin passcode to unlock.' };
+  };
+
+  const logout = async () => {
+    localStorage.removeItem('purit_admin_authenticated');
+    try {
+      await supabase.auth.signOut();
+    } catch (e) {
+      console.warn('Supabase signOut error:', e);
+    }
+    setIsAuthenticated(false);
+    setRole('manager');
+    setClaimsViewMode('table');
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', '/');
+    }
+  };
+
+  // Shared helper: Insert approved restaurant into main Purit public.customers and mark request 'approved'
+  const approveAndPromoteToCustomer = async (
+    id: string,
+    mappedPurityId?: string,
+    options?: { convertedLabel?: boolean }
+  ): Promise<{ success: boolean; purityId: string; message: string }> => {
+    const target = restaurants.find(r => r.id === id);
+    const relatedNotif = notifications.find(n => n.restaurantId === id || n.id === id);
+    const vData = relatedNotif?.verificationData;
+
+    const restName = target?.restaurantName || vData?.restaurantName || 'Restaurant Customer';
+    const shopName = target?.restaurantName || vData?.restaurantName || restName;
+    const phone = target?.mobile || vData?.phone || '';
+    const managerId =
+      target?.managerId ||
+      allManagers.find(m => m.name === vData?.managerName || m.referralCode === vData?.managerReferralCode)?.id ||
+      currentManager.id;
+    const managerName = target?.managerName || vData?.managerName || currentManager.name || 'Manager';
+    const managerCode = target?.managerReferralCode || vData?.managerReferralCode || currentManager.referralCode || 'A1001';
+    const addressParts = [
+      target?.address || vData?.address,
+      target?.city || vData?.city,
+      target?.pinCode || vData?.pinCode,
+    ].filter(Boolean);
+    const fullAddress = addressParts.join(', ');
+    const email = target?.email || vData?.email || null;
+
+    const finalMappedId = (
+      mappedPurityId ||
+      target?.mappedPurityId ||
+      target?.existingPurityCustomerId ||
+      `PUR-BLR-${Math.floor(1000 + Math.random() * 9000)}`
+    )
+      .trim()
+      .toUpperCase();
+
+    const customerId = id.startsWith('cust_')
+      ? id
+      : `cust_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+
+    // 1. Insert restaurant into main Purit public.customers table ONLY upon Super Admin approval
+    const customerPayload = {
+      id: customerId,
+      orgId: PURIT_ORIGINAL_ORG_ID,
+      name: restName,
+      shopName: shopName,
+      phone: phone,
+      circle_manager_id: managerId,
+      address: fullAddress || null,
+      email: email || null,
+      route: 'approved',
+      balance: 0,
+      gstin: `${finalMappedId} | MGR:${managerName}:${managerCode}`,
+    };
+
+    const { error: custErr } = await supabase
+      .from('customers')
+      .upsert(customerPayload, { onConflict: 'id' });
+
+    if (custErr) {
+      console.error('Error inserting approved restaurant into public.customers:', custErr);
+      return {
+        success: false,
+        purityId: '',
+        message: `Failed to insert into Purit Customers: ${custErr.message}`,
+      };
+    }
+
+    // 2. Update request status to 'approved' in public.circle_restaurant_requests
+    const { error: reqErr } = await supabase
+      .from('circle_restaurant_requests')
+      .update({
+        status: 'approved',
+        purity_customer_id: finalMappedId,
+        customer_id: customerId,
+        approved_at: new Date().toISOString(),
+      })
+      .eq('id', id);
+
+    if (reqErr) {
+      console.error('Error updating circle_restaurant_requests status:', reqErr);
+    }
+
+    localStorage.setItem(`purit_restaurant_status_${id}`, 'active');
+    localStorage.setItem(`purit_converted_customer_${id}`, finalMappedId);
+
+    const actualSales = target && target.totalSales > 0 && target.totalSales !== 34500 ? target.totalSales : 0;
+    const actualRewardAmount = Math.round(actualSales * 0.1);
+
+    setRestaurants(prev =>
+      prev.map(r =>
+        r.id === id
+          ? {
+              ...r,
+              status: 'active',
+              mappedPurityId: finalMappedId,
+              mappedDate: new Date().toISOString().split('T')[0],
+              monthlySales: actualSales,
+              totalSales: actualSales,
+              totalRewardsGenerated: actualRewardAmount,
+            }
+          : r
+      )
+    );
+
+    if (actualSales > 0 && target) {
+      const existingTx = salesTransactions.find(tx => tx.restaurantId === id);
+      if (!existingTx) {
+        const initialSale: SalesTransaction = {
+          id: `TX-PUR-${Math.floor(100000 + Math.random() * 900000)}`,
+          restaurantId: target.id,
+          restaurantName: target.restaurantName,
+          managerId: target.managerId,
+          managerName: target.managerName,
+          date: new Date().toISOString().split('T')[0],
+          amount: actualSales,
+          rewardAmount: actualRewardAmount,
+          status: 'synced',
+          items: [],
+        };
+        setSalesTransactions(prev => [initialSale, ...prev]);
+
+        const newWalletTx: WalletTransaction = {
+          id: `WLT-TX-${Date.now()}`,
+          date: new Date().toISOString().split('T')[0],
+          type: 'CREDIT',
+          category: 'SALES_REWARD',
+          amount: actualRewardAmount,
+          description: `10% reward on synced sales for ${target.restaurantName}`,
+          referenceId: initialSale.id,
+          balanceAfter: currentManager.walletBalance + actualRewardAmount,
+          status: 'completed',
+        };
+        setWalletTransactions(prev => [newWalletTx, ...prev]);
+      }
+
+      setCurrentManager(prev =>
+        prev.id === target.managerId
+          ? {
+              ...prev,
+              totalSalesGenerated: prev.totalSalesGenerated + actualSales,
+              totalRewardsEarned: prev.totalRewardsEarned + actualRewardAmount,
+              walletBalance: prev.walletBalance + actualRewardAmount,
+            }
+          : prev
+      );
+
+      setAllManagers(prev =>
+        prev.map(m =>
+          m.id === target.managerId
+            ? {
+                ...m,
+                totalSalesGenerated: m.totalSalesGenerated + actualSales,
+                totalRewardsEarned: m.totalRewardsEarned + actualRewardAmount,
+                walletBalance: m.walletBalance + actualRewardAmount,
+              }
+            : m
+        )
+      );
+    }
+
+    const isConverted = Boolean(options?.convertedLabel);
+    setNotifications(prev =>
+      prev.map(n =>
+        n.restaurantId === id || n.id === id
+          ? {
+              ...n,
+              isRead: true,
+              status: isConverted ? 'converted' : 'approved',
+              type: 'success',
+              timestamp: isConverted ? 'Approved & Converted' : 'Approved',
+              title: isConverted
+                ? 'Restaurant Approved & Converted to Purit Customer'
+                : 'Restaurant Approved & Added to Purit Customers',
+              message: `${restName} has been approved and inserted into official Purit Customers (${finalMappedId}).`,
+            }
+          : n
+      )
+    );
+
     const mgrNotif: NotificationItem = {
-      id: `notif_mgr_${Date.now()}`,
+      id: `notif_mgr_conv_${Date.now()}`,
       recipientRole: 'manager',
-      managerId: target.managerId,
-      title: 'Restaurant Approved & Mapped!',
-      message: `Your referral "${target.restaurantName}" has been approved by Admin and mapped to Purity ID ${finalMappedId}. Sales sync is active with ₹${initialOrderAmount.toLocaleString('en-IN')} verified orders.`,
+      managerId: managerId,
+      title: isConverted ? 'Restaurant Converted to Purit Customer!' : 'Restaurant Approved & Mapped!',
+      message: `Your referral "${restName}" has been approved by Admin and added to Purit Customers (${finalMappedId}).`,
       type: 'success',
       timestamp: 'Just now',
       isRead: false,
     };
     setNotifications(prev => [mgrNotif, ...prev]);
+
+    // Step 3: Credit one-time referral bonus (e.g. ₹2,000) to referring Manager A
+    const downlineManager = allManagers.find(m => m.id === managerId);
+    const referrerCode = (
+      target?.referrerReferralCode ||
+      relatedNotif?.referrerReferralCode ||
+      downlineManager?.referredByCode ||
+      ''
+    )
+      .trim()
+      .toUpperCase();
+    const lookupRefCode = referrerCode === '1001' ? 'A1001' : referrerCode;
+    const uplineManager =
+      allManagers.find(
+        m =>
+          m.id === (target?.referrerManagerId || relatedNotif?.referrerManagerId) ||
+          (lookupRefCode &&
+            (m.referralCode?.trim().toUpperCase() === lookupRefCode ||
+              m.referralCode?.trim().toUpperCase() === referrerCode))
+      ) || null;
+
+    const bonusAmount = directReferralBonus || 2000;
+    const alreadyCredited =
+      Boolean(target?.referralBonusCredited) ||
+      Boolean(downlineManager?.firstOrderBonusClaimed) ||
+      localStorage.getItem(`purit_bonus_approved_${managerId}`) === 'true';
+
+    let bonusCreditedNow = false;
+    if (uplineManager && uplineManager.id !== managerId && !alreadyCredited) {
+      try {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('admin_credit_referral_bonus', {
+          target_request_id: id,
+          target_upline_id: uplineManager.id,
+          target_downline_id: managerId,
+          bonus_amount: bonusAmount,
+          restaurant_name: restName,
+          downline_name: managerName,
+        });
+
+        if (!rpcErr && rpcRes?.credited !== false) {
+          bonusCreditedNow = true;
+        } else if (rpcErr) {
+          // Fallback if 20261201_referral_workflow.sql RPC isn't deployed yet
+          await Promise.all([
+            supabase
+              .from('circle_managers')
+              .update({ first_order_bonus_claimed: true })
+              .eq('id', managerId),
+            supabase
+              .from('circle_managers')
+              .update({
+                wallet_balance: (uplineManager.walletBalance || 0) + bonusAmount,
+              })
+              .eq('id', uplineManager.id),
+            supabase
+              .from('circle_restaurant_requests')
+              .update({
+                referral_bonus_credited: true,
+                referral_bonus_amount: bonusAmount,
+                referral_bonus_credited_at: new Date().toISOString(),
+              })
+              .eq('id', id),
+          ]);
+          bonusCreditedNow = true;
+        }
+      } catch (bonusErr) {
+        console.warn('Could not persist referral bonus credit via Supabase:', bonusErr);
+      }
+
+      if (bonusCreditedNow) {
+        localStorage.setItem(`purit_bonus_approved_${managerId}`, 'true');
+
+        setAllManagers(prev =>
+          prev.map(m => {
+            if (m.id === managerId) {
+              return { ...m, firstOrderBonusClaimed: true };
+            }
+            if (m.id === uplineManager.id) {
+              return {
+                ...m,
+                referralBonusEarned: (m.referralBonusEarned || 0) + bonusAmount,
+              };
+            }
+            return m;
+          })
+        );
+
+        setCurrentManager(prev => {
+          if (prev.id === uplineManager.id) {
+            return {
+              ...prev,
+              referralBonusEarned: (prev.referralBonusEarned || 0) + bonusAmount,
+              walletBalance: prev.walletBalance + bonusAmount,
+              totalRewardsEarned: prev.totalRewardsEarned + bonusAmount,
+            };
+          }
+          return prev;
+        });
+
+        setNotifications(prev => [
+          {
+            id: `notif_ref_bonus_${id}`,
+            recipientRole: 'manager',
+            managerId: uplineManager.id,
+            kind: 'referral_bonus_credited',
+            title: `₹${bonusAmount.toLocaleString('en-IN')} Referral Bonus Credited!`,
+            message: `₹${bonusAmount.toLocaleString('en-IN')} referral bonus credited for ${restName}!`,
+            type: 'success',
+            timestamp: 'Just now',
+            isRead: false,
+            restaurantId: id,
+            referralBonusCredited: true,
+            referralBonusAmount: bonusAmount,
+          },
+          ...prev,
+        ]);
+      }
+    }
+
+    await Promise.all([fetchAllRestaurants(), fetchAllCircleManagers()]);
+
+    return {
+      success: true,
+      purityId: finalMappedId,
+      message: bonusCreditedNow && uplineManager
+        ? `"${restName}" is now an official Purit Customer (${finalMappedId}) and ₹${bonusAmount.toLocaleString('en-IN')} referral bonus was credited to ${uplineManager.name}!`
+        : `"${restName}" is now an official Purit Customer (${finalMappedId}) in Purit Customers!`,
+    };
   };
 
-  // Admin rejects restaurant
-  const rejectRestaurant = (id: string, reason?: string) => {
+  // Admin approves restaurant, inserts into public.customers, and marks request 'approved'
+  const approveRestaurant = async (
+    id: string,
+    mappedPurityId?: string
+  ): Promise<{ success: boolean; purityId: string; message: string }> => {
+    return approveAndPromoteToCustomer(id, mappedPurityId, { convertedLabel: false });
+  };
+
+  // Convert restaurant directly to official Purit Customer on main Purit website (Purit ERP)
+  const convertToPuritCustomer = async (
+    id: string,
+    mappedPurityId?: string
+  ): Promise<{ success: boolean; purityId: string; message: string }> => {
+    return approveAndPromoteToCustomer(id, mappedPurityId, { convertedLabel: true });
+  };
+
+  // Admin rejects restaurant request (updates circle_restaurant_requests, does not touch public.customers)
+  const rejectRestaurant = async (id: string, reason?: string) => {
     const rejectionReason = reason || 'Not meeting eligibility criteria or duplicate outlet.';
-    setRestaurants(prev => prev.map(r => {
-      if (r.id === id) {
-        return {
-          ...r,
+
+    try {
+      localStorage.setItem(`purit_restaurant_status_${id}`, 'rejected');
+      const { error } = await supabase
+        .from('circle_restaurant_requests')
+        .update({
           status: 'rejected',
-          rejectionReason: rejectionReason
-        };
+          rejection_reason: rejectionReason,
+        })
+        .eq('id', id);
+
+      if (error) {
+        console.error('Error updating rejected status in circle_restaurant_requests:', error);
       }
-      return r;
-    }));
+    } catch (e) {
+      console.warn('Error saving rejected status to Supabase:', e);
+    }
+
+    setRestaurants(prev =>
+      prev.map(r =>
+        r.id === id
+          ? {
+              ...r,
+              status: 'rejected',
+              rejectionReason,
+            }
+          : r
+      )
+    );
+
+    setNotifications(prev =>
+      prev.map(n =>
+        n.restaurantId === id || n.id === id
+          ? {
+              ...n,
+              isRead: true,
+              status: 'rejected',
+              type: 'error',
+              timestamp: 'Rejected',
+            }
+          : n
+      )
+    );
 
     const target = restaurants.find(r => r.id === id);
     if (target) {
@@ -348,7 +2681,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Toggle restaurant active/inactive (Simulates automatic status sync from Purity Website)
+  // Toggle restaurant active/inactive
   const toggleRestaurantStatus = (id: string) => {
     setRestaurants(prev => prev.map(r => {
       if (r.id === id) {
@@ -357,6 +2690,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return r;
     }));
+  };
+
+  // Admin approves ₹2,000 direct referral bonus for an onboarded restaurant
+  const approveReferralBonus = (
+    downlineManagerId: string, 
+    downlineName?: string, 
+    uplineCode?: string, 
+    uplineManagerId?: string
+  ) => {
+    // 1. Mark in localStorage so it persists
+    localStorage.setItem(`purit_bonus_approved_${downlineManagerId}`, 'true');
+
+    // 2. Find upline manager
+    const upline = allManagers.find(m => 
+      (uplineManagerId && m.id === uplineManagerId) || 
+      (uplineCode && m.referralCode?.toUpperCase() === uplineCode.toUpperCase())
+    );
+
+    const bonusAmount = 2000;
+
+    if (upline) {
+      setAllManagers(prev => prev.map(m => {
+        if (m.id === upline.id) {
+          return {
+            ...m,
+            walletBalance: m.walletBalance + bonusAmount,
+            totalRewardsEarned: m.totalRewardsEarned + bonusAmount,
+          };
+        }
+        return m;
+      }));
+
+      setCurrentManager(prev => {
+        if (prev.id === upline.id || prev.referralCode?.toUpperCase() === upline.referralCode?.toUpperCase()) {
+          return {
+            ...prev,
+            walletBalance: prev.walletBalance + bonusAmount,
+            totalRewardsEarned: prev.totalRewardsEarned + bonusAmount,
+          };
+        }
+        return prev;
+      });
+
+      // Add wallet transaction
+      const newWalletTx: WalletTransaction = {
+        id: `WLT-REF-${Date.now()}`,
+        date: new Date().toISOString().split('T')[0],
+        type: 'CREDIT',
+        category: 'DIRECT_REFERRAL_BONUS',
+        amount: bonusAmount,
+        description: `₹2,000 direct referral bonus for onboarding manager ${downlineName || ''}`.trim(),
+        referenceId: downlineManagerId,
+        balanceAfter: upline.walletBalance + bonusAmount,
+        status: 'completed',
+      };
+      setWalletTransactions(prev => [newWalletTx, ...prev]);
+
+      // Send notification to upline manager
+      setNotifications(prev => [
+        {
+          id: `notif_bonus_approved_${Date.now()}`,
+          recipientRole: 'manager',
+          managerId: upline.id,
+          title: 'Direct Referral Bonus Approved! (+₹2,000)',
+          message: `Admin approved your ₹2,000 direct referral reward for onboarding manager ${downlineName || 'partner'}. Funds have been credited to your rewards wallet.`,
+          type: 'success',
+          timestamp: 'Just now',
+          isRead: false,
+        },
+        ...prev
+      ]);
+    }
   };
 
   // Manager submits reward claim
@@ -372,8 +2777,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const newClaimId = `CLM-2026-${Math.floor(200 + Math.random() * 800)}`;
-
-    // Create claim with pre- and post-redemption balances
     const currentBal = currentManager.walletBalance;
     const updatedBalance = currentBal - item.requiredBalance;
 
@@ -393,13 +2796,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       postRedemptionBalance: updatedBalance,
     };
 
-    // Deduct / reserve available balance
     setCurrentManager(prev => ({
       ...prev,
       walletBalance: updatedBalance
     }));
 
-    // Record Ledger HOLD/DEBIT
     const ledgerEntry: WalletTransaction = {
       id: `WAL-TX-${Date.now().toString().slice(-4)}`,
       date: new Date().toISOString().replace('T', ' ').substring(0, 16),
@@ -415,7 +2816,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setWalletTransactions(prev => [ledgerEntry, ...prev]);
     setRewardClaims(prev => [newClaim, ...prev]);
 
-    // Admin alert
     const admAlert: NotificationItem = {
       id: `notif_adm_${Date.now()}`,
       recipientRole: 'admin',
@@ -433,13 +2833,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  // Admin updates claim status (Approved, Processing, Completed, Rejected)
+  // Admin updates claim status
   const updateClaimStatus = (claimId: string, status: RewardClaim['status'], notes?: string, payoutRef?: string) => {
     const claim = rewardClaims.find(c => c.id === claimId);
     if (!claim) return;
 
     if (status === 'rejected') {
-      // Release held balance back to manager
       if (claim.managerId === currentManager.id) {
         setCurrentManager(prev => ({
           ...prev,
@@ -447,7 +2846,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }));
       }
 
-      // Add Release ledger entry
       const releaseLedger: WalletTransaction = {
         id: `WAL-TX-${Date.now().toString().slice(-4)}`,
         date: new Date().toISOString().replace('T', ' ').substring(0, 16),
@@ -474,7 +2872,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return c;
     }));
 
-    // Notify Manager
     const mgrNotif: NotificationItem = {
       id: `notif_${Date.now()}`,
       recipientRole: 'manager',
@@ -501,7 +2898,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
-  // Update Manager Custom Commission Rate & automatically recalculate wallet balance (Sales commission only)
   const updateManagerCommission = (managerId: string, commissionRate: number) => {
     const validRate = Math.max(0, Math.min(100, Number(commissionRate) || 0));
 
@@ -550,40 +2946,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNotifications(prev => [auditNotif, ...prev]);
   };
 
-  // Update/Reset Manager Login Password
-  const updateManagerPassword = (managerId: string, newPassword: string): { success: boolean; message: string } => {
+  const updateManagerPassword = async (managerId: string, newPassword: string): Promise<{ success: boolean; message: string }> => {
     const trimmed = newPassword.trim();
     if (!trimmed || trimmed.length < 4) {
       return { success: false, message: 'Password must be at least 4 characters long.' };
     }
 
-    setAllManagers(prev => prev.map(m => {
-      if (m.id === managerId) {
-        return { ...m, password: trimmed };
+    try {
+      const targetMgr = allManagers.find(m => m.id === managerId);
+
+      // Persist locally
+      try {
+        localStorage.setItem(`purit_manager_password_${managerId}`, trimmed);
+        if (targetMgr?.mobile) localStorage.setItem(`purit_manager_password_${targetMgr.mobile}`, trimmed);
+        if (targetMgr?.referralCode) localStorage.setItem(`purit_manager_password_${targetMgr.referralCode}`, trimmed);
+      } catch (e) {}
+
+      // Persist password in circle_managers / auth.users via Admin RPC (never public.customers)
+      if (role === 'admin') {
+        try {
+          const { error: adminRpcErr } = await supabase.rpc('admin_set_circle_manager_password', {
+            target_manager_id: managerId,
+            new_password: trimmed,
+          });
+          if (adminRpcErr) {
+            await supabase.from('circle_managers').update({ login_password: trimmed }).eq('id', managerId);
+          }
+        } catch (dbErr) {
+          console.warn('Could not sync manager password via Admin RPC:', dbErr);
+        }
       }
-      return m;
-    }));
 
-    setCurrentManager(prev => {
-      if (prev.id === managerId) {
-        return { ...prev, password: trimmed };
+      // If current user is changing their own password
+      if (currentManager.id === managerId) {
+        try {
+          await supabase.auth.updateUser({ password: trimmed });
+          await persistOwnManagerPassword(managerId, trimmed);
+        } catch (e) {}
       }
-      return prev;
-    });
 
-    const target = allManagers.find(m => m.id === managerId);
-    const auditNotif: NotificationItem = {
-      id: `notif_pwd_${Date.now()}`,
-      recipientRole: 'admin',
-      title: 'Manager Password Reset by Admin',
-      message: `Password for manager ${target?.name || managerId} (${target?.mobile || ''}) was successfully updated.`,
-      type: 'success',
-      timestamp: 'Just now',
-      isRead: false,
-    };
-    setNotifications(prev => [auditNotif, ...prev]);
+      setAllManagers(prev => prev.map(m => {
+        if (m.id === managerId) {
+          return { ...m, password: trimmed };
+        }
+        return m;
+      }));
 
-    return { success: true, message: `Password for ${target?.name || 'Manager'} reset successfully!` };
+      setCurrentManager(prev => {
+        if (prev.id === managerId) {
+          return { ...prev, password: trimmed };
+        }
+        return prev;
+      });
+
+      return { success: true, message: 'Password updated successfully!' };
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Failed to update password.' };
+    }
   };
 
   const markNotificationRead = (id: string) => {
@@ -624,82 +3043,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Secure Admin Access Code Verification
   const verifyAdminCode = (code: string): boolean => {
     return code === adminPasscode;
-  };
-
-  // Register Manager
-  const registerManager = (data: { name: string; mobile: string; referralCode: string; password?: string }): { success: boolean; message: string } => {
-    // Valid referral code check: must match 1001 or an existing manager's code
-    const validReferrer = allManagers.find(m => m.referralCode.toUpperCase() === data.referralCode.toUpperCase());
-    const isInitialCode = data.referralCode === '1001';
-
-    if (!validReferrer && !isInitialCode) {
-      return {
-        success: false,
-        message: 'Invalid referral code. A valid existing manager code (or initial code 1001) is required to register.'
-      };
-    }
-
-    const firstLetter = (data.name.trim()[0] || 'M').toUpperCase();
-    const newCode = `${firstLetter}${Math.floor(1000 + Math.random() * 9000)}`;
-
-    const newMgr: Manager = {
-      id: `mgr_${Date.now()}`,
-      name: data.name,
-      mobile: data.mobile,
-      referralCode: newCode,
-      referredByCode: data.referralCode,
-      referredByName: validReferrer ? validReferrer.name : 'Initial System Code (1001)',
-      registeredDate: new Date().toISOString().split('T')[0],
-      status: 'active',
-      referredRestaurantsCount: 0,
-      totalSalesGenerated: 0,
-      walletBalance: 0,
-      totalRewardsEarned: 0,
-      commissionRate: 10,
-      password: data.password || 'password123',
-    };
-
-    setAllManagers(prev => [...prev, newMgr]);
-    setCurrentManager(newMgr);
-    setRole('manager');
-    setIsAuthenticated(true);
-    setManagerSubView('overview');
-
-    return {
-      success: true,
-      message: `Registration successful! Your unique referral code is ${newCode}. Welcome to Purit Circle.`
-    };
-  };
-
-  const loginAsManager = (mobile?: string) => {
-    if (mobile) {
-      const match = allManagers.find(m => m.mobile === mobile);
-      if (match) {
-        setCurrentManager(match);
-      }
-    }
-    setRole('manager');
-    setIsAuthenticated(true);
-    setManagerSubView('overview');
-    return { success: true, message: 'Welcome to Manager Portal!' };
-  };
-
-  const loginAsAdmin = (code: string) => {
-    if (code.trim() === adminPasscode) {
-      setRole('admin');
-      setIsAuthenticated(true);
-      setAdminSubView('overview');
-      return { success: true, message: 'Admin authentication successful!' };
-    }
-    return { success: false, message: 'Invalid Admin Access Code. Enter the active admin passcode to unlock.' };
-  };
-
-  const logout = () => {
-    setIsAuthenticated(false);
-    setClaimsViewMode('table');
   };
 
   return (
@@ -728,9 +3073,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notifications,
       rewardRules,
       addRestaurantReferral,
+      forwardRestaurantToAdmin,
       approveRestaurant,
+      convertToPuritCustomer,
       rejectRestaurant,
       toggleRestaurantStatus,
+      approveReferralBonus,
       submitRewardClaim,
       updateClaimStatus,
       toggleManagerStatus,
@@ -747,6 +3095,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateDirectReferralSettings,
       verifyAdminCode,
       registerManager,
+      refreshData,
     }}>
       {children}
     </AppContext.Provider>

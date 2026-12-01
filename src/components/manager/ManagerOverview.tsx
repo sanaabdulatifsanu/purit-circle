@@ -7,7 +7,10 @@ import {
   Sparkles, 
   PlusCircle, 
   Gift, 
-  User
+  User,
+  Receipt,
+  ShoppingBag,
+  ArrowRight
 } from 'lucide-react';
 import { RestaurantReferral, Manager } from '../../types';
 
@@ -15,7 +18,7 @@ export const ManagerOverview: React.FC = () => {
   const { 
     currentManager, 
     restaurants, 
-
+    salesTransactions,
     allManagers,
     setManagerSubView,
     setIsAddRestaurantModalOpen 
@@ -25,6 +28,20 @@ export const ManagerOverview: React.FC = () => {
 
   // Filter manager's own restaurants
   const userRestaurants = restaurants.filter(r => r.managerId === currentManager.id);
+
+  // Filter live sales for manager's approved restaurants
+  const myRecentSales = salesTransactions
+    .filter(
+      tx =>
+        tx.managerId === currentManager.id ||
+        userRestaurants.some(
+          r =>
+            r.id === tx.restaurantId ||
+            (r.customerId && r.customerId === tx.restaurantId) ||
+            (r.mappedPurityId && r.mappedPurityId === tx.restaurantId)
+        )
+    )
+    .slice(0, 8);
   
   // Filter people referred by this manager's unique referral code
   const userReferredPeople = allManagers.filter(
@@ -32,110 +49,79 @@ export const ManagerOverview: React.FC = () => {
   );
 
 
-  // If newly registered manager has no records yet, provide rich demonstration records
-  // demonstrating Active restaurant, Inactive restaurant, and Referred Person with ₹2,000 bonus
-  const sampleRestaurants: RestaurantReferral[] = [
-    {
-      id: 'demo_rest_1',
-      restaurantName: 'Emerald Spice Haven',
-      ownerName: 'Farhan Ali',
-      contactPerson: 'Farhan Ali',
-      mobile: '9847123987',
-      email: 'contact@emeraldspice.com',
-      city: 'Calicut',
-      state: 'Kerala',
-      pinCode: '673001',
-      category: 'Casual Dining',
-      address: 'Beach Road, Calicut',
-      managerId: currentManager.id,
-      managerName: currentManager.name,
-      status: 'active',
-      monthlySales: 85000,
-      totalSales: 170000,
-      totalRewardsGenerated: 17000,
-      submissionDate: '2026-11-02',
-      mappedPurityId: 'PUR-CC-108'
-    },
-    {
-      id: 'demo_rest_2',
-      restaurantName: 'The Royal Treat Dine',
-      ownerName: 'Kavita Nair',
-      contactPerson: 'Kavita Nair',
-      mobile: '9847654321',
-      email: 'info@royaltreat.com',
-      city: 'Kochi',
-      state: 'Kerala',
-      pinCode: '682001',
-      category: 'Fine Dining',
-      address: 'MG Road, Ernakulam',
-      managerId: currentManager.id,
-      managerName: currentManager.name,
-      status: 'inactive',
-      monthlySales: 0,
-      totalSales: 0,
-      totalRewardsGenerated: 0,
-      submissionDate: '2026-11-10',
-      mappedPurityId: 'PUR-KC-092'
+  const activeCount = userRestaurants.filter(r => r.status === 'active').length;
+  const totalRewardsEarned = currentManager.walletBalance;
+
+  // Map unified table items directly from Supabase-backed state
+  const restaurantItems = userRestaurants.map(r => {
+    const liveSalesVal = r.totalSales > 0 ? r.totalSales : r.monthlySales;
+    return {
+      id: r.id,
+      kind: 'restaurant' as const,
+      name: r.restaurantName,
+      subtext: `${r.city || 'Kochi'} • ${r.status === 'active' ? (r.mappedPurityId || 'Mapped') : 'Pending Admin Verification'}`,
+      status: r.status,
+      salesText: r.status === 'active'
+        ? (liveSalesVal > 0 ? `₹${liveSalesVal.toLocaleString('en-IN')}` : '₹0')
+        : r.status === 'pending'
+          ? 'Pending Admin Approval'
+          : 'Application Rejected',
+      pointsText: r.status === 'active' && liveSalesVal > 0
+        ? `+${Math.round(liveSalesVal * 0.1).toLocaleString('en-IN')} pts`
+        : '0 pts',
+      rewardCashText: r.status === 'active' && liveSalesVal > 0
+        ? `₹${Math.round(liveSalesVal * 0.1).toLocaleString('en-IN')}`
+        : '₹0',
+      date: r.submissionDate
+    };
+  });
+
+  const peopleItems = userReferredPeople.map(p => {
+    // Check if the referred manager has onboarded any approved restaurant
+    const managerRestaurants = restaurants.filter(
+      r => (r.managerId === p.id || (p.name && r.managerName?.toLowerCase() === p.name.toLowerCase())) && r.status === 'active'
+    );
+    const approvedCount = Math.max(p.referredRestaurantsCount || 0, managerRestaurants.length);
+    const hasOnboardedOutlets = approvedCount > 0;
+    // Check if admin approved the ₹2,000 bonus
+    const isBonusApproved = localStorage.getItem(`purit_bonus_approved_${p.id}`) === 'true';
+
+    let statusLabel = 'Awaiting Restaurant Onboarding';
+    let statusKind: 'pending' | 'qualified' | 'in_progress' = 'pending';
+
+    if (!hasOnboardedOutlets) {
+      statusLabel = 'Awaiting Restaurant Onboarding';
+      statusKind = 'pending';
+    } else if (!isBonusApproved) {
+      statusLabel = 'Pending Admin Approval';
+      statusKind = 'in_progress';
+    } else {
+      statusLabel = 'Bonus Credited';
+      statusKind = 'qualified';
     }
-  ];
 
-  const sampleReferredPeople: Manager[] = [
-    {
-      id: 'demo_mgr_1',
-      name: 'Aditya Menon',
-      mobile: '9895012345',
-      email: 'aditya.menon@puritycircle.in',
-      referralCode: 'A4421',
-      referredByCode: currentManager.referralCode,
-      referredByName: currentManager.name,
-      registeredDate: '2026-11-05',
-      status: 'active',
-      referredRestaurantsCount: 1,
-      totalSalesGenerated: 42000,
-      walletBalance: 2000,
-      totalRewardsEarned: 2000
-    }
-  ];
+    return {
+      id: p.id,
+      kind: 'person' as const,
+      name: p.name,
+      subtext: `Manager Code: ${p.referralCode} • Mobile: ${p.mobile}`,
+      status: statusKind,
+      statusLabel,
+      hasOnboardedOutlets,
+      isBonusApproved,
+      salesText: hasOnboardedOutlets ? `${approvedCount} outlet${approvedCount > 1 ? 's' : ''} onboarded` : '0 outlets onboarded',
+      pointsText: isBonusApproved ? '+2,000 pts' : '0 pts',
+      rewardCashText: isBonusApproved ? '₹2,000 Direct Bonus' : '₹0',
+      date: p.registeredDate
+    };
+  });
 
-  const effectiveRestaurants = userRestaurants.length > 0 ? userRestaurants : sampleRestaurants;
-  const effectiveReferredPeople = userReferredPeople.length > 0 ? userReferredPeople : sampleReferredPeople;
-
-  const activeCount = effectiveRestaurants.filter(r => r.status === 'active').length;
-  const totalMonthlySales = effectiveRestaurants.reduce((acc, curr) => acc + curr.monthlySales, 0);
-  const totalRewardsEarned = Math.round(totalMonthlySales * 0.1) + (effectiveReferredPeople.length * 2000);
-
-  // Map unified table items
-  const restaurantItems = effectiveRestaurants.map(r => ({
-    id: r.id,
-    kind: 'restaurant' as const,
-    name: r.restaurantName,
-    subtext: `${r.city} • ${r.mappedPurityId || 'Mapping Pending'}`,
-    status: r.status,
-    salesText: r.status === 'active' && r.monthlySales > 0 
-      ? `₹${r.monthlySales.toLocaleString('en-IN')}` 
-      : '₹0 (No active orders)',
-    pointsText: r.status === 'active' && r.monthlySales > 0
-      ? `+${Math.round(r.monthlySales * 0.1).toLocaleString('en-IN')} pts`
-      : '0 pts',
-    rewardCashText: r.status === 'active' && r.monthlySales > 0
-      ? `₹${Math.round(r.monthlySales * 0.1).toLocaleString('en-IN')}`
-      : '₹0',
-    date: r.submissionDate
-  }));
-
-  const peopleItems = effectiveReferredPeople.map(p => ({
-    id: p.id,
-    kind: 'person' as const,
-    name: p.name,
-    subtext: `Manager Code: ${p.referralCode} • Mobile: ${p.mobile}`,
-    status: 'qualified' as const,
-    salesText: 'Qualifying Restaurant Sales Verified',
-    pointsText: '+2,000 pts',
-    rewardCashText: '₹2,000 Direct Bonus',
-    date: p.registeredDate
-  }));
-
-  const allItems = [...restaurantItems, ...peopleItems];
+  const allItems = [...restaurantItems, ...peopleItems].sort((a, b) => {
+    const timeA = parseInt(a.id?.match(/(?:cust|req)_(\d+)_/)?.[1] || '0', 10);
+    const timeB = parseInt(b.id?.match(/(?:cust|req)_(\d+)_/)?.[1] || '0', 10);
+    if (timeA && timeB) return timeB - timeA;
+    return (b.date || '').localeCompare(a.date || '');
+  });
 
   const displayedItems = filterTab === 'restaurants' 
     ? restaurantItems 
@@ -159,7 +145,7 @@ export const ManagerOverview: React.FC = () => {
               </div>
             </div>
             <div className="text-xl sm:text-2xl font-black text-[#123C32]">
-              {effectiveRestaurants.length}
+              {userRestaurants.length}
             </div>
           </div>
           <div className="text-[10px] sm:text-[11px] text-[#78847D] mt-1.5 sm:mt-2 leading-tight">
@@ -246,6 +232,88 @@ export const ManagerOverview: React.FC = () => {
 
       </div>
 
+      {/* RECENT RESTAURANT SALES LIVE FEED */}
+      <div className="purity-card p-4 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-[#E2E9E3]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#21865A]/10 text-[#21865A] flex items-center justify-center shrink-0">
+              <Receipt className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base sm:text-lg font-bold text-[#123C32]">
+                  Recent Restaurant Sales
+                </h2>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/20">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#21865A] animate-pulse" />
+                  Live
+                </span>
+              </div>
+              <p className="text-[11px] text-[#78847D]">
+                Live orders placed by your approved restaurants in Purit ERP
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setManagerSubView('restaurants')}
+            className="text-xs font-bold text-[#1B6B50] hover:text-[#123C32] flex items-center gap-1 self-start sm:self-auto cursor-pointer"
+          >
+            View All Restaurants <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {myRecentSales.length === 0 ? (
+          <div className="py-8 text-center text-xs text-[#78847D] bg-[#F7F5EF]/50 rounded-xl border border-[#E2E9E3]">
+            <ShoppingBag className="w-6 h-6 text-[#78847D]/50 mx-auto mb-2" />
+            No live orders recorded yet for your approved restaurants. New sales will appear here automatically.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#E2E9E3]">
+            {myRecentSales.map(order => (
+              <div
+                key={order.id}
+                className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-[#F7F5EF]/60 px-2 rounded-xl transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-xs text-[#123C32]">{order.restaurantName}</span>
+                    <span className="text-[10px] font-mono bg-[#123C32]/5 text-[#123C32] px-1.5 py-0.5 rounded">
+                      {order.invoiceNumber || order.id}
+                    </span>
+                    <span className="text-[11px] text-[#78847D]">{order.date}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {order.items.length > 0 ? (
+                      order.items.map((item, idx) => (
+                        <span
+                          key={`${order.id}-ov-item-${idx}`}
+                          className="text-[10px] font-medium bg-[#F7F5EF] border border-[#E2E9E3] text-[#202B27] px-2 py-0.5 rounded-md"
+                        >
+                          {item.productName} × <strong className="text-[#1B6B50]">{item.unitsSold}</strong>
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-[11px] text-[#78847D]">Purit invoice order</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
+                  <span className="font-black text-sm text-[#123C32]">
+                    ₹{order.amount.toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] font-bold text-[#21865A]">
+                    +₹{order.rewardAmount.toLocaleString('en-IN')} reward
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* SINGLE UNIFIED TABLE (Referred Restaurants & Referred People) */}
       <div className="purity-card p-4 sm:p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-[#E2E9E3]">
@@ -303,7 +371,22 @@ export const ManagerOverview: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E9E3] text-xs">
-              {displayedItems.map(item => (
+              {displayedItems.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-12 text-center text-[#78847D]">
+                    <div className="flex flex-col items-center justify-center gap-2 max-w-sm mx-auto">
+                      <div className="w-10 h-10 rounded-2xl bg-[#123C32]/10 flex items-center justify-center text-[#123C32]">
+                        <Store className="w-5 h-5 text-[#1B6B50]" />
+                      </div>
+                      <span className="font-bold text-sm text-[#123C32]">No records in directory yet</span>
+                      <p className="text-xs text-[#78847D]">
+                        Your submitted restaurants and referred managers will appear here automatically once added.
+                      </p>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                displayedItems.map(item => (
                 <tr key={item.id} className="hover:bg-[#F7F5EF]/60 transition-colors">
                   {/* Referral Name & Subtext */}
                   <td className="py-3.5 px-4">
@@ -329,21 +412,45 @@ export const ManagerOverview: React.FC = () => {
 
                   {/* Status */}
                   <td className="py-3.5 px-3">
-                    {item.status === 'active' ? (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/20">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#21865A] animate-pulse"></span>
-                        Active
-                      </span>
-                    ) : item.status === 'inactive' ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/20">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#D9534F]"></span>
-                        Inactive
-                      </span>
+                    {item.kind === 'restaurant' ? (
+                      item.status === 'active' ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/20">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#21865A] animate-pulse"></span>
+                          Active
+                        </span>
+                      ) : item.status === 'pending' ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#D99A32]"></span>
+                          Pending Approval
+                        </span>
+                      ) : item.status === 'rejected' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/20">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#D9534F]"></span>
+                          Rejected
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#78847D]/10 text-[#78847D] border border-[#78847D]/20">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#78847D]"></span>
+                          Inactive
+                        </span>
+                      )
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/20">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#21865A]" />
-                        Bonus Credited
-                      </span>
+                      item.status === 'qualified' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/20">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#21865A]" />
+                          Bonus Credited
+                        </span>
+                      ) : item.status === 'in_progress' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30">
+                          <Clock className="w-3.5 h-3.5 text-[#D99A32]" />
+                          Pending Admin Approval
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#78847D]/10 text-[#78847D] border border-[#78847D]/20">
+                          <Clock className="w-3.5 h-3.5 text-[#78847D]" />
+                          Awaiting Restaurant Onboarding
+                        </span>
+                      )
                     )}
                   </td>
 
@@ -361,27 +468,43 @@ export const ManagerOverview: React.FC = () => {
                             {item.rewardCashText}
                           </div>
                           <div className="text-[10px] text-[#78847D] font-medium">
-                            {item.pointsText} (10% sales reward)
+                            {item.pointsText} {item.pointsText !== '0 pts' ? '(10% sales reward)' : ''}
                           </div>
+                        </div>
+                      ) : item.status === 'pending' ? (
+                        <div>
+                          <span className="text-[#D99A32] font-semibold text-xs">0 pts</span>
+                          <span className="text-[10px] text-[#78847D] block">Pending Admin Approval</span>
                         </div>
                       ) : (
                         <div>
                           <span className="text-[#78847D] font-semibold text-xs">0 pts</span>
-                          <span className="text-[10px] text-[#D9534F] block">Inactive (no points)</span>
+                          <span className="text-[10px] text-[#D9534F] block">
+                            {item.status === 'rejected' ? 'Rejected' : 'Inactive (no points)'}
+                          </span>
                         </div>
                       )
                     ) : (
-                      <div>
-                        <div className="inline-flex items-center gap-1 bg-[#D5AE62]/20 border border-[#D5AE62]/50 text-[#123C32] px-2.5 py-1 rounded-lg font-black text-sm shadow-2xs">
-                          <Sparkles className="w-3.5 h-3.5 text-[#D5AE62]" />
-                          ₹2,000
+                      item.status === 'qualified' ? (
+                        <div>
+                          <div className="inline-flex items-center gap-1 bg-[#D5AE62]/20 border border-[#D5AE62]/50 text-[#123C32] px-2.5 py-1 rounded-lg font-black text-sm shadow-2xs">
+                            <Sparkles className="w-3.5 h-3.5 text-[#D5AE62]" />
+                            ₹2,000
+                          </div>
+                          <span className="text-[10px] text-[#1B6B50] font-bold block mt-0.5">Direct Bonus Received</span>
                         </div>
-                        <span className="text-[10px] text-[#1B6B50] font-bold block mt-0.5">Direct Bonus Received</span>
-                      </div>
+                      ) : (
+                        <div>
+                          <span className="text-[#78847D] font-bold text-xs">₹0</span>
+                          <span className={`text-[10px] block font-medium ${item.hasOnboardedOutlets ? 'text-[#D99A32]' : 'text-[#78847D]'}`}>
+                            {item.hasOnboardedOutlets ? 'Pending Admin Approval' : 'Awaiting Restaurant Onboarding'}
+                          </span>
+                        </div>
+                      )
                     )}
                   </td>
                 </tr>
-              ))}
+              )))}
             </tbody>
           </table>
         </div>

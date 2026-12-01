@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { 
-  Store, 
-  Search, 
-  CheckCircle2, 
-  XCircle, 
-  Link as LinkIcon, 
-  MapPin, 
+import {
+  Store,
+  Search,
+  CheckCircle2,
+  XCircle,
+  Link as LinkIcon,
+  MapPin,
   X,
   AlertTriangle,
   RefreshCw,
@@ -20,16 +20,16 @@ interface AdminReferredRestaurantsProps {
 }
 
 export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> = ({ onToggleSidebar }) => {
-  const { 
-    restaurants, 
-    approveRestaurant, 
-    rejectRestaurant, 
-    toggleRestaurantStatus 
+  const {
+    restaurants,
+    approveRestaurant,
+    rejectRestaurant,
+    toggleRestaurantStatus
   } = useApp();
 
   const [search, setSearch] = useState('');
   const [tabFilter, setTabFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
-  
+
   // Mapping modal state
   const [mappingTarget, setMappingTarget] = useState<RestaurantReferral | null>(null);
   const [purityCustomerId, setPurityCustomerId] = useState('');
@@ -40,14 +40,18 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
 
   const filtered = restaurants.filter(r => {
     const matchesSearch = r.restaurantName.toLowerCase().includes(search.toLowerCase()) ||
-                          r.managerName.toLowerCase().includes(search.toLowerCase()) ||
-                          r.city.toLowerCase().includes(search.toLowerCase()) ||
-                          (r.mappedPurityId && r.mappedPurityId.toLowerCase().includes(search.toLowerCase()));
-    const matchesTab = tabFilter === 'all' || 
-                       (tabFilter === 'pending' && r.status === 'pending') ||
-                       (tabFilter === 'approved' && (r.status === 'active' || r.status === 'inactive')) ||
-                       (tabFilter === 'rejected' && r.status === 'rejected');
+      r.managerName.toLowerCase().includes(search.toLowerCase()) ||
+      r.city.toLowerCase().includes(search.toLowerCase()) ||
+      (r.mappedPurityId && r.mappedPurityId.toLowerCase().includes(search.toLowerCase()));
+    const matchesTab = tabFilter === 'all' ||
+      (tabFilter === 'pending' && r.status === 'pending') ||
+      (tabFilter === 'approved' && (r.status === 'active' || r.status === 'inactive')) ||
+      (tabFilter === 'rejected' && r.status === 'rejected');
     return matchesSearch && matchesTab;
+  }).sort((a, b) => {
+    const timeA = parseInt(a.id?.match(/(?:cust|req)_(\d+)_/)?.[1] || '0', 10) || Date.parse(a.submissionDate || '') || 0;
+    const timeB = parseInt(b.id?.match(/(?:cust|req)_(\d+)_/)?.[1] || '0', 10) || Date.parse(b.submissionDate || '') || 0;
+    return timeB - timeA;
   });
 
   const handleApproveAndMap = (e: React.FormEvent) => {
@@ -70,13 +74,13 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
 
   return (
     <div className="space-y-6">
-      
+
       {/* Top Header */}
-      <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl p-4 sm:p-6 shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           {onToggleSidebar && (
-            <button 
-              onClick={onToggleSidebar} 
+            <button
+              onClick={onToggleSidebar}
               className="lg:hidden p-2 text-[#78847D] hover:text-[#123C32] bg-[#FFFFFF] border border-[#E2E9E3] rounded-xl hover:bg-[#F7F5EF] transition-colors shadow-xs shrink-0 cursor-pointer"
               aria-label="Toggle navigation menu"
             >
@@ -86,27 +90,28 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
           <div>
             <h1 className="text-xl font-bold text-[#123C32] flex items-center gap-2">
               <Store className="w-6 h-6 text-[#1B6B50]" />
-              <span className="md:hidden">Referred Restaurants</span>
-              <span className="hidden md:inline">Referred Restaurants Directory & Mapping</span>
+              <span>Referred Restaurants</span>
             </h1>
-            <p className="text-xs text-[#78847D] mt-1">
-              Review manager submissions, verify duplicate records, and map approved restaurants to Purity Website IDs.
-            </p>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-[#78847D] bg-[#F7F5EF] px-3 py-1.5 rounded-xl border border-[#E2E9E3]">
-            {restaurants.length} Total Referred Outlets
-          </span>
         </div>
       </div>
 
-      {/* Tabs & Search */}
+      {/* Search (Left - Longer/Flex) & Tabs (Right) */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-[#FFFFFF] border border-[#E2E9E3] rounded-xl p-3 shadow-xs">
-        
+        {/* Search */}
+        <div className="relative flex-1 min-w-0 max-w-2xl">
+          <Search className="w-4 h-4 text-[#78847D] absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            placeholder="Search restaurant or manager..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-9 pr-4 py-2 text-xs rounded-lg border border-[#E2E9E3] focus:outline-none focus:border-[#123C32] bg-[#F7F5EF]/40"
+          />
+        </div>
+
         {/* Tabs */}
-        <div className="flex items-center gap-1 bg-[#F7F5EF] p-1 rounded-lg border border-[#E2E9E3] text-xs">
+        <div className="flex items-center gap-1 bg-[#F7F5EF] p-1 rounded-lg border border-[#E2E9E3] text-xs shrink-0 overflow-x-auto">
           {[
             { id: 'all', label: `All (${restaurants.length})` },
             { id: 'pending', label: `Pending Approvals (${restaurants.filter(r => r.status === 'pending').length})` },
@@ -116,27 +121,14 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
             <button
               key={tab.id}
               onClick={() => setTabFilter(tab.id as any)}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                tabFilter === tab.id 
-                  ? 'bg-[#123C32] text-white shadow-xs font-semibold' 
-                  : 'text-[#78847D] hover:text-[#123C32]'
-              }`}
+              className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${tabFilter === tab.id
+                ? 'bg-[#123C32] text-white shadow-xs font-semibold'
+                : 'text-[#78847D] hover:text-[#123C32]'
+                }`}
             >
               {tab.label}
             </button>
           ))}
-        </div>
-
-        {/* Search */}
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#78847D] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input 
-            type="text"
-            placeholder="Search restaurant or manager..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 pr-4 py-1.5 text-xs rounded-lg border border-[#E2E9E3] focus:outline-none focus:border-[#123C32] w-full sm:w-64"
-          />
         </div>
       </div>
 
@@ -149,7 +141,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
               <strong>{restaurants.filter(r => r.status === 'pending').length} restaurant leads</strong> require admin verification & mapping to official Purity IDs.
             </span>
           </div>
-          <button 
+          <button
             onClick={() => setTabFilter('pending')}
             className="text-[11px] font-bold text-[#1B6B50] hover:underline shrink-0"
           >
@@ -166,10 +158,8 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
               <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase">
                 <th className="py-3 px-4">Restaurant Details</th>
                 <th className="py-3 px-4">Referring Manager</th>
-                <th className="py-3 px-4">Purity Customer ID</th>
+                <th className="py-3 px-4">Lifetime Sales</th>
                 <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Lifetime Sales</th>
-                <th className="py-3 px-4 text-center">Verification Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E9E3]">
@@ -179,7 +169,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                     <div className="font-bold text-[#123C32]">{rest.restaurantName}</div>
                     <div className="text-[11px] text-[#78847D] flex items-center gap-1 mt-0.5">
                       <MapPin className="w-3 h-3 text-[#1B6B50] shrink-0" />
-                      <span>{rest.address}, {rest.city}</span>
+                      <span>{rest.address ? `${rest.address}, ${rest.city}` : (rest.city || rest.mobile || '—')}</span>
                     </div>
                     <div className="text-[10px] text-[#78847D] mt-0.5">
                       Contact: {rest.contactPerson} ({rest.mobile}) • Submitted {rest.submissionDate}
@@ -194,13 +184,9 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                   </td>
 
                   <td className="py-3 px-4">
-                    {rest.mappedPurityId ? (
-                      <span className="font-mono font-semibold text-[#123C32] bg-[#123C32]/5 px-2 py-0.5 rounded text-[11px] inline-flex items-center gap-1">
-                        <LinkIcon className="w-3 h-3 text-[#1B6B50]" />
-                        {rest.mappedPurityId}
-                      </span>
-                    ) : (
-                      <span className="text-[#D99A32] italic font-medium">Unmapped</span>
+                    <div className="font-bold text-[#123C32]">₹{(rest.totalSales || 0).toLocaleString('en-IN')}</div>
+                    {rest.status === 'active' && (
+                      <span className="text-[10px] text-[#21865A] font-medium block">Active Sales Sync</span>
                     )}
                   </td>
 
@@ -210,65 +196,6 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                       <span className="text-[10px] text-[#D9534F] block mt-0.5 truncate max-w-xs">
                         {rest.rejectionReason}
                       </span>
-                    )}
-                  </td>
-
-                  <td className="py-3 px-4 text-right">
-                    <div className="font-bold text-[#123C32]">₹{rest.totalSales.toLocaleString('en-IN')}</div>
-                    {rest.status === 'active' && (
-                      <span className="text-[10px] text-[#21865A] font-medium block">Active Sales Sync</span>
-                    )}
-                  </td>
-
-                  <td className="py-3 px-4 text-center">
-                    {rest.status === 'pending' ? (
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          onClick={() => {
-                            setMappingTarget(rest);
-                            setPurityCustomerId(rest.existingPurityCustomerId || '');
-                          }}
-                          className="px-2.5 py-1 rounded bg-[#21865A] hover:bg-[#1B6B50] text-white font-semibold text-[11px] flex items-center gap-1 shadow-xs transition-colors"
-                          title="Verify lead and map to official Purity Customer Account"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          Approve &amp; Map
-                        </button>
-                        <button
-                          onClick={() => {
-                            setRejectTarget(rest);
-                            setRejectionReason('');
-                          }}
-                          className="p-1 rounded bg-[#D9534F]/10 hover:bg-[#D9534F]/20 text-[#D9534F] text-[11px] transition-colors"
-                          title="Reject duplicate or invalid referral"
-                        >
-                          <XCircle className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ) : rest.status === 'active' || rest.status === 'inactive' ? (
-                      <div className="flex items-center justify-center gap-2">
-                        {!rest.mappedPurityId && (
-                          <button
-                            onClick={() => {
-                              setMappingTarget(rest);
-                              setPurityCustomerId(rest.existingPurityCustomerId || '');
-                            }}
-                            className="text-[11px] text-[#1B6B50] hover:underline font-semibold flex items-center gap-1"
-                          >
-                            <LinkIcon className="w-3 h-3" /> Map to Core
-                          </button>
-                        )}
-                        <button
-                          onClick={() => toggleRestaurantStatus(rest.id)}
-                          className="text-[11px] text-[#78847D] hover:text-[#123C32] flex items-center gap-1"
-                          title="Toggle active / suspended order sync"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          {rest.status === 'active' ? 'Suspend' : 'Activate'}
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-[10px] text-[#78847D] italic">Archived</span>
                     )}
                   </td>
                 </tr>
@@ -282,7 +209,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
       {mappingTarget && (
         <div className="fixed inset-0 z-50 bg-[#202B27]/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl max-w-md w-full p-6 shadow-elevated relative">
-            <button 
+            <button
               onClick={() => setMappingTarget(null)}
               className="absolute top-4 right-4 p-1.5 text-[#78847D] hover:text-[#123C32] rounded-lg hover:bg-[#F7F5EF]"
             >
@@ -301,7 +228,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                 <label className="font-semibold text-[#202B27] block mb-1">
                   Purity Customer ID / External Key:
                 </label>
-                <input 
+                <input
                   type="text"
                   required
                   placeholder="e.g. PUR-BLR-0492"
@@ -315,15 +242,15 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#E2E9E3]">
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   onClick={() => setMappingTarget(null)}
                   className="btn-secondary text-xs"
                 >
                   Cancel
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   className="btn-primary text-xs"
                 >
                   Confirm Approval &amp; Mapping
@@ -338,7 +265,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
       {rejectTarget && (
         <div className="fixed inset-0 z-50 bg-[#202B27]/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl max-w-md w-full p-6 shadow-elevated relative">
-            <button 
+            <button
               onClick={() => setRejectTarget(null)}
               className="absolute top-4 right-4 p-1.5 text-[#78847D] hover:text-[#123C32] rounded-lg hover:bg-[#F7F5EF]"
             >
@@ -357,7 +284,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                 <label className="font-semibold text-[#202B27] block mb-1">
                   Rejection Reason:
                 </label>
-                <textarea 
+                <textarea
                   required
                   rows={3}
                   placeholder="e.g. Duplicate registration detected; direct corporate account already established."
@@ -368,15 +295,15 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#E2E9E3]">
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   onClick={() => setRejectTarget(null)}
                   className="btn-secondary text-xs"
                 >
                   Cancel
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   className="bg-[#D9534F] text-white font-semibold px-4 py-2 rounded-lg hover:bg-[#c94541] transition-colors"
                 >
                   Decline Lead

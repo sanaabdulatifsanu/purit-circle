@@ -10,11 +10,11 @@ export const ProfileView: React.FC = () => {
 
   const [bankInfo, setBankInfo] = useState({
     accountHolder: currentManager.name,
-    bankName: 'HDFC Bank Ltd.',
-    accountNumber: '50100491029041',
-    ifscCode: 'HDFC0000128',
-    panNumber: 'ABCDE1234F',
-    upiId: 'rajesh.kumar@okhdfcbank'
+    bankName: '',
+    accountNumber: '',
+    ifscCode: '',
+    panNumber: '',
+    upiId: ''
   });
 
   const handleSave = (e: React.FormEvent) => {

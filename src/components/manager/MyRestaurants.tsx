@@ -16,7 +16,9 @@ import {
   CheckCircle2,
   Package,
   Sparkles,
-  Calendar
+  Calendar,
+  ShoppingBag,
+  Receipt
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { RestaurantReferral } from '../../types';
@@ -46,10 +48,20 @@ export const MyRestaurants: React.FC = () => {
     return matchesSearch && matchesStatus;
   });
 
+  // Helper to resolve live sales for any restaurant record
+  const getSalesForRestaurant = React.useCallback(
+    (rest: RestaurantReferral) =>
+      salesTransactions.filter(
+        tx =>
+          tx.restaurantId === rest.id ||
+          (rest.customerId && tx.restaurantId === rest.customerId) ||
+          (rest.mappedPurityId && tx.restaurantId === rest.mappedPurityId)
+      ),
+    [salesTransactions]
+  );
+
   // Find sales transactions for selected restaurant drill-down
-  const restaurantSales = selectedRestaurant
-    ? salesTransactions.filter(tx => tx.restaurantId === selectedRestaurant.id)
-    : [];
+  const restaurantSales = selectedRestaurant ? getSalesForRestaurant(selectedRestaurant) : [];
 
   // Aggregated product purchase breakdown for selected restaurant
   const productSummary = React.useMemo(() => {
@@ -163,7 +175,8 @@ export const MyRestaurants: React.FC = () => {
                 <th className="py-3 px-4">Restaurant Info</th>
                 <th className="py-3 px-4">Category & City</th>
                 <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Monthly Sales</th>
+                <th className="py-3 px-4 text-right">Orders & Volume</th>
+                <th className="py-3 px-4 text-right">Total Sales</th>
                 <th className="py-3 px-4 text-right">Total Rewards</th>
                 <th className="py-3 px-4 text-center">Action</th>
               </tr>
@@ -171,12 +184,23 @@ export const MyRestaurants: React.FC = () => {
             <tbody className="divide-y divide-[#E2E9E3]">
               {filteredRestaurants.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-[#78847D]">
+                  <td colSpan={7} className="py-8 text-center text-[#78847D]">
                     No restaurants match your search or filters. Click "+ Add Restaurant" to refer a new outlet.
                   </td>
                 </tr>
               ) : (
-                filteredRestaurants.map(rest => (
+                filteredRestaurants.map(rest => {
+                  const restOrders = getSalesForRestaurant(rest);
+                  const orderCount = rest.totalOrders ?? restOrders.length;
+                  const unitCount =
+                    rest.totalUnitsSold ??
+                    restOrders.reduce(
+                      (sum, tx) => sum + tx.items.reduce((s, it) => s + (it.unitsSold || 0), 0),
+                      0
+                    );
+                  const displaySales = rest.totalSales > 0 ? rest.totalSales : rest.monthlySales;
+
+                  return (
                   <tr 
                     key={rest.id} 
                     className="hover:bg-[#F7F5EF] transition-colors cursor-pointer"
@@ -185,7 +209,7 @@ export const MyRestaurants: React.FC = () => {
                     <td className="py-3 px-4">
                       <div className="font-bold text-[#123C32]">{rest.restaurantName}</div>
                       <div className="text-[11px] text-[#78847D] flex items-center gap-1 mt-0.5">
-                        <MapPin className="w-3 h-3 text-[#1B6B50]" /> {rest.address}
+                        <MapPin className="w-3 h-3 text-[#1B6B50]" /> {rest.address || rest.city}
                       </div>
                     </td>
 
@@ -203,8 +227,19 @@ export const MyRestaurants: React.FC = () => {
                       )}
                     </td>
 
+                    <td className="py-3 px-4 text-right">
+                      {rest.status === 'active' ? (
+                        <div>
+                          <span className="font-bold text-[#123C32]">{orderCount} orders</span>
+                          <span className="text-[11px] text-[#78847D] block">{unitCount} items sold</span>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[#78847D]">—</span>
+                      )}
+                    </td>
+
                     <td className="py-3 px-4 text-right font-bold text-[#123C32]">
-                      ₹{rest.monthlySales.toLocaleString('en-IN')}
+                      ₹{displaySales.toLocaleString('en-IN')}
                     </td>
 
                     <td className="py-3 px-4 text-right font-bold text-[#21865A]">
@@ -225,7 +260,8 @@ export const MyRestaurants: React.FC = () => {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -256,11 +292,17 @@ export const MyRestaurants: React.FC = () => {
             <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain flex-1 space-y-4 text-xs">
               
               {/* Financial Metrics */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
                 <div className="bg-[#F7F5EF] p-3 rounded-xl border border-[#E2E9E3] text-center">
-                  <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider">Monthly Sales</span>
+                  <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider">Total Orders</span>
                   <span className="text-base sm:text-lg font-black text-[#123C32] block mt-1">
-                    ₹{selectedRestaurant.monthlySales.toLocaleString('en-IN')}
+                    {selectedRestaurant.totalOrders ?? restaurantSales.length}
+                  </span>
+                </div>
+                <div className="bg-[#F7F5EF] p-3 rounded-xl border border-[#E2E9E3] text-center">
+                  <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider">Total Sales</span>
+                  <span className="text-base sm:text-lg font-black text-[#123C32] block mt-1">
+                    ₹{(selectedRestaurant.totalSales > 0 ? selectedRestaurant.totalSales : selectedRestaurant.monthlySales).toLocaleString('en-IN')}
                   </span>
                 </div>
                 <div className="bg-[#D5AE62]/15 p-3 rounded-xl border border-[#D5AE62]/40 text-center">
@@ -269,10 +311,10 @@ export const MyRestaurants: React.FC = () => {
                     ₹{selectedRestaurant.totalRewardsGenerated.toLocaleString('en-IN')}
                   </span>
                 </div>
-                <div className="col-span-2 sm:col-span-1 bg-[#123C32]/5 p-3 rounded-xl border border-[#123C32]/20 text-center">
-                  <span className="text-[10px] text-[#123C32] uppercase font-bold tracking-wider">Total Units Purchased</span>
+                <div className="bg-[#123C32]/5 p-3 rounded-xl border border-[#123C32]/20 text-center">
+                  <span className="text-[10px] text-[#123C32] uppercase font-bold tracking-wider">Items Sold</span>
                   <span className="text-base sm:text-lg font-black text-[#123C32] block mt-1">
-                    {totalUnitsPurchased} <span className="text-xs font-semibold text-[#78847D]">Units</span>
+                    {selectedRestaurant.totalUnitsSold ?? totalUnitsPurchased} <span className="text-xs font-semibold text-[#78847D]">Units</span>
                   </span>
                 </div>
               </div>
@@ -415,6 +457,71 @@ export const MyRestaurants: React.FC = () => {
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Recent Sales Orders (Live from public.sales) */}
+              <div className="pt-2">
+                <div className="flex items-center justify-between mb-3 border-b border-[#E2E9E3] pb-2">
+                  <div className="flex items-center gap-2">
+                    <Receipt className="w-4 h-4 text-[#1B6B50]" />
+                    <h3 className="text-xs font-bold text-[#123C32]">Recent Sales Orders</h3>
+                  </div>
+                  <span className="text-[10px] bg-[#21865A]/10 text-[#21865A] px-2 py-0.5 rounded-full font-bold">
+                    {restaurantSales.length} {restaurantSales.length === 1 ? 'Order' : 'Orders'}
+                  </span>
+                </div>
+
+                {restaurantSales.length === 0 ? (
+                  <div className="p-4 bg-[#F7F5EF] rounded-xl text-center text-xs text-[#78847D]">
+                    No live orders recorded yet for this restaurant in Purit Sales.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {restaurantSales.map(order => (
+                      <div
+                        key={order.id}
+                        className="p-3.5 rounded-xl border border-[#E2E9E3] bg-[#F7F5EF]/50 hover:bg-[#F7F5EF] transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E2E9E3]/70">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ShoppingBag className="w-3.5 h-3.5 text-[#1B6B50] shrink-0" />
+                            <span className="font-mono font-bold text-[#123C32] truncate">
+                              {order.invoiceNumber || order.id}
+                            </span>
+                            <span className="text-[10px] text-[#78847D] flex items-center gap-1 shrink-0">
+                              <Calendar className="w-3 h-3" /> {order.date}
+                            </span>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="font-black text-[#123C32]">₹{order.amount.toLocaleString('en-IN')}</span>
+                            <span className="text-[10px] text-[#21865A] font-bold block">
+                              +₹{order.rewardAmount.toLocaleString('en-IN')} reward
+                            </span>
+                          </div>
+                        </div>
+
+                        {order.items.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5 pt-2">
+                            {order.items.map((item, idx) => (
+                              <span
+                                key={`${order.id}-item-${idx}`}
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-lg bg-white border border-[#E2E9E3] text-[#202B27]"
+                              >
+                                <span>{item.productName}</span>
+                                <span className="text-[#1B6B50] font-bold">× {item.unitsSold}</span>
+                                {item.totalAmount > 0 && (
+                                  <span className="text-[#78847D]">(₹{item.totalAmount.toLocaleString('en-IN')})</span>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-[#78847D] pt-2">Direct invoice entry</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
             </div>

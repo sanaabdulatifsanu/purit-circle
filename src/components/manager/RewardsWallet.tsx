@@ -8,66 +8,21 @@ import {
   Calendar,
   CheckCircle2,
   Sparkles,
-  Clock
+  Clock,
+  History,
+  ArrowUpRight,
+  ArrowDownLeft
 } from 'lucide-react';
 import { RewardClaim } from '../../types';
 
 export const RewardsWallet: React.FC = () => {
-  const { currentManager, rewardClaims, setManagerSubView } = useApp();
+  const { currentManager, rewardClaims, walletTransactions, setManagerSubView } = useApp();
 
   const [claimCategoryFilter, setClaimCategoryFilter] = useState<'all' | 'trip' | 'gadget' | 'cash'>('all');
 
   // Filter manager's actual claims
   const actualManagerClaims = rewardClaims.filter(c => c.managerId === currentManager.id);
-
-  // If newly registered manager has no claims yet, provide rich demonstration records
-  // showcasing how rewards are collected (International Trip, Gadget, Cash Amount, Points used, and Redeem Date)
-  const sampleClaims: RewardClaim[] = [
-    {
-      id: 'CLM-TRIP-2026-081',
-      managerId: currentManager.id,
-      managerName: currentManager.name,
-      managerMobile: currentManager.mobile,
-      rewardId: 'rew_trip_thai',
-      rewardTitle: '5-Day International Trip to Thailand (Bangkok & Pattaya)',
-      rewardCategory: 'trip',
-      requiredAmount: 120000,
-      claimedDate: '2026-11-15',
-      status: 'completed',
-      payoutReference: 'TRIP-BKK-492081',
-      notes: 'All-inclusive flights & 5-star hotel package issued'
-    },
-    {
-      id: 'CLM-GADGET-2026-042',
-      managerId: currentManager.id,
-      managerName: currentManager.name,
-      managerMobile: currentManager.mobile,
-      rewardId: 'rew_gadget_iphone',
-      rewardTitle: 'Apple iPhone 15 Pro 128GB (Natural Titanium)',
-      rewardCategory: 'gadget',
-      requiredAmount: 80000,
-      claimedDate: '2026-11-02',
-      status: 'completed',
-      payoutReference: 'AWB-BLR-892104',
-      notes: 'Dispatched via BlueDart Express with transit insurance'
-    },
-    {
-      id: 'CLM-CASH-2026-104',
-      managerId: currentManager.id,
-      managerName: currentManager.name,
-      managerMobile: currentManager.mobile,
-      rewardId: 'rew_cash_25k',
-      rewardTitle: '₹25,000 Direct Bank Cash Transfer',
-      rewardCategory: 'cash',
-      requiredAmount: 25000,
-      claimedDate: '2026-10-24',
-      status: 'completed',
-      payoutReference: 'UTR-HDFC-99218401',
-      notes: 'Disbursed directly to registered HDFC bank account'
-    }
-  ];
-
-  const displayClaims = actualManagerClaims.length > 0 ? actualManagerClaims : sampleClaims;
+  const displayClaims = actualManagerClaims;
   const completedClaims = displayClaims.filter(c => c.status === 'completed');
   const pendingClaims = displayClaims.filter(c => c.status !== 'completed');
 
@@ -386,6 +341,95 @@ export const RewardsWallet: React.FC = () => {
                             <Clock className="w-3 h-3 text-[#D5AE62]" /> Processing
                           </span>
                         )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* DEDICATED WALLET TRANSACTION HISTORY (public.circle_transactions) */}
+      <div className="purity-card overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-[#E2E9E3] flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F7F5EF]/60">
+          <div>
+            <h2 className="text-base font-bold text-[#123C32] flex items-center gap-2">
+              <History className="w-5 h-5 text-[#1B6B50]" /> Wallet Transaction History
+            </h2>
+            <p className="text-xs text-[#78847D] mt-0.5">
+              Live ledger records fetched directly from <code className="font-mono text-[11px] bg-[#E2E9E3]/70 px-1 py-0.5 rounded text-[#123C32]">public.circle_transactions</code> for manager {currentManager.referralCode}
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-[#1B6B50] bg-[#1B6B50]/10 px-2.5 py-1 rounded-full border border-[#1B6B50]/20">
+            {walletTransactions.length} Record(s)
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase">
+                <th className="py-3.5 px-4">Date & Time</th>
+                <th className="py-3.5 px-4">Type</th>
+                <th className="py-3.5 px-4">Description</th>
+                <th className="py-3.5 px-4">Reference ID</th>
+                <th className="py-3.5 px-4 text-right">Amount</th>
+                <th className="py-3.5 px-4 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E9E3]">
+              {walletTransactions.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-[#78847D]">
+                    No wallet transactions recorded in database yet. Transactions will appear here as rewards are credited.
+                  </td>
+                </tr>
+              ) : (
+                walletTransactions.map(tx => {
+                  const isCredit = tx.type === 'CREDIT' || tx.type === ('BONUS' as any);
+                  const isDebit = tx.type === 'DEBIT';
+
+                  return (
+                    <tr key={tx.id} className="hover:bg-[#F7F5EF]/80 transition-colors">
+                      <td className="py-3.5 px-4 text-[#78847D] whitespace-nowrap">
+                        <div className="flex items-center gap-1.5 font-medium text-[#202B27]">
+                          <Calendar className="w-3.5 h-3.5 text-[#78847D]" />
+                          <span>{tx.date}</span>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        <span className={`inline-flex items-center gap-1 font-bold text-[10px] px-2 py-0.5 rounded-full ${
+                          isCredit ? 'bg-[#21865A]/15 text-[#21865A]' :
+                          isDebit ? 'bg-[#D9534F]/15 text-[#D9534F]' :
+                          'bg-[#D5AE62]/25 text-[#123C32]'
+                        }`}>
+                          {isCredit ? <ArrowDownLeft className="w-3 h-3" /> : <ArrowUpRight className="w-3 h-3" />}
+                          {tx.type}
+                        </span>
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        <span className="font-semibold text-[#123C32] block">{tx.description}</span>
+                        <span className="text-[10px] text-[#78847D] uppercase font-mono">{tx.category}</span>
+                      </td>
+
+                      <td className="py-3.5 px-4 font-mono text-[11px] text-[#78847D]">
+                        {tx.referenceId || tx.id}
+                      </td>
+
+                      <td className="py-3.5 px-4 text-right font-black text-sm">
+                        <span className={isCredit ? 'text-[#21865A]' : isDebit ? 'text-[#D9534F]' : 'text-[#123C32]'}>
+                          {isCredit ? '+' : isDebit ? '-' : ''}₹{tx.amount.toLocaleString('en-IN')}
+                        </span>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-center">
+                        <span className="inline-flex items-center gap-1 font-bold text-[10px] px-2.5 py-0.5 rounded-full bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30">
+                          <CheckCircle2 className="w-3 h-3 text-[#21865A]" /> Completed
+                        </span>
                       </td>
                     </tr>
                   );

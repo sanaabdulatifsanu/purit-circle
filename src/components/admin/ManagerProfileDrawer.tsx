@@ -71,9 +71,12 @@ export const ManagerProfileDrawer: React.FC<ManagerProfileDrawerProps> = ({
   const previewNet = isValidRate ? Math.max(0, previewGross - redeemedAmount) : netWalletBalance;
   const hasUnsavedChanges = isValidRate && parsedInputRate !== currentRate;
 
-  // Filter referred restaurants
+  // Filter referred restaurants strictly by managerId
   const referredRestaurants = restaurants.filter(
-    r => r.managerId === manager.id || r.managerName.toLowerCase() === manager.name.toLowerCase()
+    r => r.managerId === manager.id
+  );
+  const approvedRestaurants = referredRestaurants.filter(
+    r => r.status === 'active' || r.status === 'approved'
   );
 
   // Filter referred managers (direct downlines)
@@ -196,7 +199,7 @@ export const ManagerProfileDrawer: React.FC<ManagerProfileDrawerProps> = ({
               <div>
                 <span className="text-[11px] block">Referred By</span>
                 <span className="text-[#202B27]">
-                  <strong>{manager.referredByName || 'Root System'}</strong>{' '}
+                  <strong>{manager.referredByName || (manager.referredByCode === '1001' ? 'Sana Abdulatif' : 'Sana Abdulatif')}</strong>{' '}
                   (<span className="font-mono text-[#1B6B50] font-semibold">{manager.referredByCode || '1001'}</span>)
                 </span>
               </div>
@@ -242,7 +245,7 @@ export const ManagerProfileDrawer: React.FC<ManagerProfileDrawerProps> = ({
             <div>
               <span className="text-[10px] uppercase font-bold text-[#78847D] tracking-wider block">Total Sales</span>
               <span className="text-base font-bold text-[#123C32]">₹{sales.toLocaleString('en-IN')}</span>
-              <span className="text-[11px] text-[#78847D] block">{referredRestaurants.length} approved outlets</span>
+              <span className="text-[11px] text-[#78847D] block">{approvedRestaurants.length} approved outlets</span>
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold text-[#78847D] tracking-wider block">Redeemed Claims</span>
@@ -382,7 +385,7 @@ export const ManagerProfileDrawer: React.FC<ManagerProfileDrawerProps> = ({
                       </span>
                     </div>
                     <span className="text-xs text-[#78847D] block mt-0.5">
-                      {restaurant.address}, {restaurant.city} • {restaurant.mobile}
+                      {restaurant.address ? `${restaurant.address}, ${restaurant.city}` : restaurant.city} • {restaurant.mobile}
                     </span>
                   </div>
 
@@ -396,7 +399,9 @@ export const ManagerProfileDrawer: React.FC<ManagerProfileDrawerProps> = ({
                     ID: <span className="font-mono font-semibold text-[#1B6B50]">{restaurant.mappedPurityId || restaurant.existingPurityCustomerId || 'Pending mapping'}</span>
                   </div>
                   <div className="text-right">
-                    <span className="text-xs text-[#78847D] mr-1.5">Total Sales:</span>
+                    <span className="text-xs text-[#78847D] mr-1.5">
+                      Total Sales{typeof restaurant.totalOrders === 'number' && restaurant.totalOrders > 0 ? ` (${restaurant.totalOrders} orders)` : ''}:
+                    </span>
                     <span className="font-bold text-sm text-[#123C32]">₹{restaurant.totalSales.toLocaleString('en-IN')}</span>
                   </div>
                 </div>

@@ -50,7 +50,9 @@ export const AdminRewardClaims: React.FC = () => {
     updateClaimStatus, 
     claimsViewMode, 
     setClaimsViewMode,
-    directReferralBonus
+    directReferralBonus,
+    walletTransactions,
+    currentManager
   } = useApp();
 
   // View mode: 'table' (main table layout) or 'pending-view' (dedicated pending claims action screen)
@@ -270,69 +272,21 @@ export const AdminRewardClaims: React.FC = () => {
 
   // First-referral bonus payout records for Referral Management
   const referralBonusRecords: ReferralBonusPayoutRecord[] = useMemo(() => {
-    return [
-      {
-        id: 'REF-PAY-001',
-        beneficiaryName: 'Rajesh Kumar',
-        beneficiaryCode: 'A1001',
-        referredName: 'Vikram Shah',
-        referredCode: 'B1001',
-        qualifyingSales: 312000,
-        bonusAmount: directReferralBonus,
-        payoutDate: '2026-11-10',
-        payoutReference: 'REF-BONUS-B1001',
-        status: 'completed',
-      },
-      {
-        id: 'REF-PAY-002',
-        beneficiaryName: 'Rajesh Kumar',
-        beneficiaryCode: 'A1001',
-        referredName: 'Priya Sharma',
-        referredCode: 'P1002',
-        qualifyingSales: 145000,
-        bonusAmount: directReferralBonus,
-        payoutDate: '2026-11-15',
-        payoutReference: 'REF-BONUS-P1002',
-        status: 'completed',
-      },
-      {
-        id: 'REF-PAY-003',
-        beneficiaryName: 'Rajesh Kumar',
-        beneficiaryCode: 'A1001',
-        referredName: 'Sneha Reddy',
-        referredCode: 'S1004',
-        qualifyingSales: 890000,
-        bonusAmount: directReferralBonus,
-        payoutDate: '2026-11-20',
-        payoutReference: 'REF-BONUS-S1004',
-        status: 'completed',
-      },
-      {
-        id: 'REF-PAY-004',
-        beneficiaryName: 'Root Initial Manager',
-        beneficiaryCode: '1001',
-        referredName: 'Rajesh Kumar',
-        referredCode: 'A1001',
-        qualifyingSales: 486200,
-        bonusAmount: directReferralBonus,
-        payoutDate: '2026-10-28',
-        payoutReference: 'REF-BONUS-A1001',
-        status: 'completed',
-      },
-      {
-        id: 'REF-PAY-005',
-        beneficiaryName: 'Root Initial Manager',
-        beneficiaryCode: '1001',
-        referredName: 'Amit Patel',
-        referredCode: 'A1003',
-        qualifyingSales: 45000,
-        bonusAmount: directReferralBonus,
-        payoutDate: '2026-11-05',
-        payoutReference: 'REF-BONUS-A1003',
-        status: 'completed',
-      }
-    ];
-  }, [directReferralBonus]);
+    return (walletTransactions || [])
+      .filter((tx: any) => tx.category === 'DIRECT_REFERRAL_BONUS')
+      .map((tx: any) => ({
+        id: tx.id,
+        beneficiaryName: currentManager?.name || 'Manager',
+        beneficiaryCode: currentManager?.referralCode || 'N/A',
+        referredName: 'Referred Manager',
+        referredCode: tx.referenceId || 'REF',
+        qualifyingSales: 25000,
+        bonusAmount: tx.amount || directReferralBonus,
+        payoutDate: tx.date ? tx.date.split(' ')[0] : new Date().toISOString().split('T')[0],
+        payoutReference: tx.referenceId || tx.id,
+        status: 'completed' as const,
+      }));
+  }, [walletTransactions, currentManager, directReferralBonus]);
 
   // Filtered referral bonus records
   const filteredReferralRecords = useMemo(() => {

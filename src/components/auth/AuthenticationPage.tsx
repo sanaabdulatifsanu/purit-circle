@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { supabase } from '../../supabaseClient';
 import { 
   Phone, 
   Lock, 
@@ -27,6 +28,7 @@ export const AuthenticationPage: React.FC = () => {
 
   // Exactly 2 options: 'signin' and 'signup'
   const [activeTab, setActiveTab] = useState<'signin' | 'signup'>('signin');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   
   // Sign In Form State
   const [phone, setPhone] = useState('');
@@ -41,11 +43,56 @@ export const AuthenticationPage: React.FC = () => {
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [referralCode, setReferralCode] = useState('');
+  const [referrerDisplayName, setReferrerDisplayName] = useState<string | null>(null);
 
-  // Dynamic Lookup for Referral Code Owner
-  const matchedReferrer = referralCode.trim()
-    ? allManagers.find(m => m.referralCode.trim().toUpperCase() === referralCode.trim().toUpperCase())
-    : null;
+  // Dynamic Lookup for Referral Code Owner from local memory, managers list, and Supabase
+  useEffect(() => {
+    const code = referralCode.trim().toUpperCase();
+    if (!code) {
+      setReferrerDisplayName(null);
+      return;
+    }
+
+    // 1. Check in loaded managers list (e.g. Sana Abdulatif with code A1001)
+    const localMatch = allManagers.find(m => m.referralCode?.trim().toUpperCase() === code);
+    if (localMatch) {
+      setReferrerDisplayName(`${localMatch.name} (${localMatch.referralCode})`);
+      return;
+    }
+
+    // 2. Initial root system referral code (1001 or ROOT)
+    if (['1001', 'ROOT', 'ADMIN'].includes(code)) {
+      setReferrerDisplayName('Initial System Referral Code (1001)');
+      return;
+    }
+
+    // 3. Fallback for A1001 if not yet in allManagers array
+    if (code === 'A1001') {
+      setReferrerDisplayName('Sana Abdulatif (A1001)');
+      return;
+    }
+
+    let isMounted = true;
+
+    // 4. Check in Supabase circle_managers
+    supabase
+      .from('circle_managers')
+      .select('name, referral_code')
+      .ilike('referral_code', code)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!isMounted) return;
+        if (data) {
+          setReferrerDisplayName(`${data.name} (${data.referral_code})`);
+        } else {
+          setReferrerDisplayName(null);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [referralCode, allManagers]);
 
   // Forgot Password Pop-up State
   const [showForgotPasswordModal, setShowForgotPasswordModal] = useState(false);
@@ -58,7 +105,7 @@ export const AuthenticationPage: React.FC = () => {
   // Status/Feedback Messages
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  const handleSignIn = (e: React.FormEvent) => {
+  const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
 
@@ -72,7 +119,7 @@ export const AuthenticationPage: React.FC = () => {
     }
 
     if (!phone.trim()) {
-      setFeedback({ type: 'error', message: 'Please enter your phone number.' });
+      setFeedback({ type: 'error', message: 'Please enter your phone number or email.' });
       return;
     }
 
@@ -81,11 +128,22 @@ export const AuthenticationPage: React.FC = () => {
       return;
     }
 
-    const res = loginAsManager(phone.trim());
-    setFeedback({ type: 'success', message: res.message });
+    setIsSubmitting(true);
+    try {
+      const res = await loginAsManager(phone.trim(), password.trim());
+      if (res.success) {
+        setFeedback({ type: 'success', message: res.message });
+      } else {
+        setFeedback({ type: 'error', message: res.message });
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Login failed.' });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleSignUp = (e: React.FormEvent) => {
+  const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
 
@@ -117,22 +175,30 @@ export const AuthenticationPage: React.FC = () => {
       return;
     }
 
-    const res = registerManager({
-      name: name.trim(),
-      mobile: signupPhone.trim(),
-      referralCode: referralCode.trim()
-    });
+    setIsSubmitting(true);
+    try {
+      const res = await registerManager({
+        name: name.trim(),
+        mobile: signupPhone.trim(),
+        referralCode: referralCode.trim(),
+        password: signupPassword,
+      });
 
-    if (res.success) {
-      setFeedback({ type: 'success', message: res.message });
-    } else {
-      setFeedback({ type: 'error', message: res.message });
+      if (res.success) {
+        setFeedback({ type: 'success', message: res.message });
+      } else {
+        setFeedback({ type: 'error', message: res.message });
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Registration failed.' });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleAdminLogin = (e: React.FormEvent) => {
+  const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = loginAsAdmin(adminPasscode.trim());
+    const res = await loginAsAdmin(adminPasscode.trim());
     if (res.success) {
       setShowAdminModal(false);
     } else {
@@ -270,9 +336,10 @@ export const AuthenticationPage: React.FC = () => {
 
               <button 
                 type="submit" 
-                className="w-full btn-primary py-3 text-xs font-bold shadow-sm"
+                disabled={isSubmitting}
+                className="w-full btn-primary py-3 text-xs font-bold shadow-sm disabled:opacity-50 flex items-center justify-center gap-2"
               >
-                Sign In <ArrowRight className="w-4 h-4" />
+                {isSubmitting ? 'Signing In...' : <>Sign In <ArrowRight className="w-4 h-4" /></>}
               </button>
 
               <div className="text-center text-xs text-[#78847D] pt-2">
@@ -395,11 +462,11 @@ export const AuthenticationPage: React.FC = () => {
                 />
 
                 {/* Dynamic Referral Code Belonging Name */}
-                {matchedReferrer ? (
+                {referrerDisplayName ? (
                   <div className="flex items-center gap-2 p-2 bg-[#21865A]/10 border border-[#21865A]/30 rounded-xl text-xs text-[#21865A] font-semibold animate-in fade-in duration-150">
                     <CheckCircle2 className="w-4 h-4 shrink-0 text-[#21865A]" />
                     <span>
-                      Referred by: <strong className="text-[#123C32]">{matchedReferrer.name}</strong>
+                      Referred by: <strong className="text-[#123C32]">{referrerDisplayName}</strong>
                     </span>
                   </div>
                 ) : referralCode.trim().length >= 3 ? (
@@ -412,9 +479,10 @@ export const AuthenticationPage: React.FC = () => {
 
               <button 
                 type="submit" 
-                className="w-full btn-primary py-3 text-xs font-bold shadow-sm mt-1"
+                disabled={isSubmitting}
+                className="w-full btn-primary py-3 text-xs font-bold shadow-sm mt-1 disabled:opacity-50 flex items-center justify-center gap-2"
               >
-                Sign Up & Generate Code
+                {isSubmitting ? 'Creating Profile in Supabase...' : 'Sign Up & Generate Code'}
               </button>
 
               <div className="text-center text-xs text-[#78847D] pt-2">

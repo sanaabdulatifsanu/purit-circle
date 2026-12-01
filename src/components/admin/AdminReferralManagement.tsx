@@ -4,7 +4,10 @@ import {
   Search, 
   Filter, 
   Layers,
-  ChevronRight
+  ChevronRight,
+  CheckCircle2,
+  Check,
+  Sparkles
 } from 'lucide-react';
 import { FilterSelect } from '../common/FilterSelect';
 import { Badge } from '../common/Badge';
@@ -25,10 +28,22 @@ interface AdminReferralManagementProps {
 export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = ({
   onSelectProfileManagerId
 }) => {
-  const { allManagers, restaurants } = useApp();
+  const { allManagers, restaurants, approveReferralBonus } = useApp();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const handleApprove = (
+    downlineId: string, 
+    downlineName: string, 
+    uplineCode: string, 
+    uplineId?: string
+  ) => {
+    approveReferralBonus(downlineId, downlineName, uplineCode, uplineId);
+    setFeedback(`₹2,000 Direct Referral Reward approved for ${downlineName}! Upline credited.`);
+    setTimeout(() => setFeedback(null), 4000);
+  };
 
   // Helper to fetch outlets mapped to a manager
   const getOutletsForManager = (mgrId: string, mgrName: string) => {
@@ -153,27 +168,34 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
       </div>
 
 
+      {feedback && (
+        <div className="p-3 bg-[#21865A]/10 border border-[#21865A]/30 text-[#21865A] rounded-xl text-xs font-semibold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-[#21865A]" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
       {/* Table View */}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs border-collapse">
           <thead>
             <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
-              <th className="py-3.5 px-4 w-[25%] min-w-[190px]">Referred By (Referrer)</th>
-              <th className="py-3.5 px-4 w-[25%] min-w-[180px]">Referred Manager</th>
-              <th className="py-3.5 px-4 w-[38%] min-w-[250px]">Referred Outlets</th>
-              <th className="py-3.5 px-4 w-[12%] min-w-[100px] text-center">Status</th>
+              <th className="py-3.5 px-4 w-[22%] min-w-[170px]">Referred By (Referrer)</th>
+              <th className="py-3.5 px-4 w-[22%] min-w-[160px]">Referred Manager</th>
+              <th className="py-3.5 px-4 w-[24%] min-w-[180px]">Referred Outlets</th>
+              <th className="py-3.5 px-4 w-[12%] min-w-[90px] text-center">Status</th>
+              <th className="py-3.5 px-4 w-[20%] min-w-[170px] text-center">₹2,000 Bonus Approval</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#E2E9E3]">
             {filteredGroups.length === 0 ? (
               <tr>
-                <td colSpan={4} className="py-12 text-center text-[#78847D]">
+                <td colSpan={5} className="py-12 text-center text-[#78847D]">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <Layers className="w-8 h-8 text-[#78847D]/30" />
                     <span className="text-sm font-semibold text-[#123C32]">No referral records found</span>
                     <span className="text-xs text-[#78847D]">
                       Try adjusting your search terms or filter selection.
-
                     </span>
                   </div>
                 </td>
@@ -182,6 +204,9 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
               filteredGroups.map(group => (
                 group.referredManagers.map((mgr, idx) => {
                   const outlets = getOutletsForManager(mgr.id, mgr.name);
+                  const activeOutlets = outlets.filter(o => o.status === 'active');
+                  const hasApprovedOutlets = activeOutlets.length > 0 || (mgr.referredRestaurantsCount > 0);
+                  const isBonusApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
                   const isFirst = idx === 0;
 
                   return (
@@ -234,10 +259,11 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                           {outlets.length > 0 ? (
                             <span className="text-[#202B27] font-medium text-xs">
                               {outlets[0].restaurantName}
+                              {outlets.length > 1 && ` (+${outlets.length - 1} more)`}
                             </span>
                           ) : (
                             <span className="text-xs text-[#78847D] italic">
-                              No restaurant names listed
+                              0 outlets onboarded
                             </span>
                           )}
                         </div>
@@ -248,6 +274,27 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                         <div className="flex items-center justify-center min-h-[24px]">
                           <Badge status={mgr.status} size="sm" />
                         </div>
+                      </td>
+
+                      {/* 5. APPROVE ₹2,000 BONUS ACTION */}
+                      <td className="py-3.5 px-4 align-top text-center">
+                        {isBonusApproved ? (
+                          <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full font-bold text-[11px]">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Approved
+                          </span>
+                        ) : hasApprovedOutlets ? (
+                          <button
+                            type="button"
+                            onClick={() => handleApprove(mgr.id, mgr.name, group.referrerCode, group.referrerManagerId)}
+                            className="px-2.5 py-1 bg-[#21865A] hover:bg-[#1B6B50] text-white rounded-lg text-[11px] font-bold shadow-xs inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" /> Approve ₹2,000
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-[#78847D] italic">
+                            Awaiting Outlets
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );

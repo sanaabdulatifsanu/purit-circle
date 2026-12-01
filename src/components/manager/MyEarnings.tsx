@@ -12,9 +12,9 @@ import {
 } from 'lucide-react';
 
 export const MyEarnings: React.FC = () => {
-  const { currentManager, walletTransactions, directReferralBonus } = useApp();
+  const { currentManager, allManagers, restaurants, walletTransactions, directReferralBonus } = useApp();
 
-  // Split earnings by source
+  // Split earnings by source directly from real database transactions
   const salesRewardTotal = walletTransactions
     .filter(tx => tx.category === 'SALES_REWARD')
     .reduce((acc, curr) => acc + curr.amount, 0);
@@ -22,6 +22,15 @@ export const MyEarnings: React.FC = () => {
   const referralBonusTotal = walletTransactions
     .filter(tx => tx.category === 'DIRECT_REFERRAL_BONUS')
     .reduce((acc, curr) => acc + curr.amount, 0);
+
+  const approvedOutletsCount = restaurants.filter(r => r.managerId === currentManager.id && r.status === 'active').length;
+  const referredManagers = allManagers.filter(
+    m => m.referredByCode?.toUpperCase() === currentManager.referralCode?.toUpperCase()
+  );
+  const directBonusesCredited = walletTransactions.filter(
+    tx => tx.category === 'DIRECT_REFERRAL_BONUS'
+  ).length;
+  const pendingQualifyingCount = Math.max(0, referredManagers.length - directBonusesCredited);
 
   return (
     <div className="space-y-6">
@@ -61,7 +70,7 @@ export const MyEarnings: React.FC = () => {
               </div>
             </div>
             <span className="text-base font-bold text-[#123C32]">
-              ₹{(salesRewardTotal + 115860).toLocaleString('en-IN')}
+              ₹{salesRewardTotal.toLocaleString('en-IN')}
             </span>
           </div>
 
@@ -76,7 +85,7 @@ export const MyEarnings: React.FC = () => {
             </div>
             <div className="flex justify-between">
               <span className="text-[#78847D]">Eligible Outlets:</span>
-              <span className="font-semibold text-[#123C32]">4 Approved Outlets</span>
+              <span className="font-semibold text-[#123C32]">{approvedOutletsCount} Approved Outlet(s)</span>
             </div>
             <div className="flex justify-between">
               <span className="text-[#78847D]">Status:</span>
@@ -100,7 +109,7 @@ export const MyEarnings: React.FC = () => {
               </div>
             </div>
             <span className="text-base font-bold text-[#D5AE62]">
-              ₹{(referralBonusTotal + directReferralBonus).toLocaleString('en-IN')}
+              ₹{referralBonusTotal.toLocaleString('en-IN')}
             </span>
           </div>
 
@@ -111,15 +120,15 @@ export const MyEarnings: React.FC = () => {
           <div className="mt-4 p-3 rounded-xl bg-[#F7F5EF] border border-[#E2E9E3] text-xs space-y-1.5">
             <div className="flex justify-between">
               <span className="text-[#78847D]">Direct Managers Referred:</span>
-              <span className="font-semibold text-[#123C32]">2 Managers (Vikram & Priya)</span>
+              <span className="font-semibold text-[#123C32]">{referredManagers.length} Manager(s)</span>
             </div>
             <div className="flex justify-between">
               <span className="text-[#78847D]">Qualifying Events Met:</span>
-              <span className="font-semibold text-[#21865A]">1 Bonus Credited (Vikram Shah)</span>
+              <span className="font-semibold text-[#21865A]">{directBonusesCredited} Bonus Credited</span>
             </div>
             <div className="flex justify-between">
               <span className="text-[#78847D]">Pending Qualifying Sales:</span>
-              <span className="text-[#D99A32] font-semibold">1 Manager (Priya Sharma)</span>
+              <span className="text-[#D99A32] font-semibold">{pendingQualifyingCount} Manager(s)</span>
             </div>
           </div>
         </div>
@@ -139,37 +148,43 @@ export const MyEarnings: React.FC = () => {
         </div>
 
         <div className="space-y-3">
-          {walletTransactions
-            .filter(tx => tx.type === 'CREDIT')
-            .map(tx => (
-              <div 
-                key={tx.id}
-                className="flex items-center justify-between p-3.5 rounded-xl bg-[#F7F5EF] border border-[#E2E9E3]"
-              >
-                <div className="flex items-start gap-3">
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${tx.category === 'DIRECT_REFERRAL_BONUS' ? 'bg-[#D5AE62] text-[#123C32]' : 'bg-[#123C32] text-white'}`}>
-                    {tx.category === 'DIRECT_REFERRAL_BONUS' ? '₹2K' : '%'}
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-[#202B27]">{tx.description}</h4>
-                    <div className="flex items-center gap-2 text-[10px] text-[#78847D] mt-0.5">
-                      <span>Ref: {tx.referenceId}</span>
-                      <span>•</span>
-                      <span>{tx.date}</span>
+          {walletTransactions.filter(tx => tx.type === 'CREDIT').length === 0 ? (
+            <div className="p-8 text-center text-[#78847D] text-xs">
+              No earnings credits recorded yet. When your referred restaurants place orders or referrals qualify, credits will appear here.
+            </div>
+          ) : (
+            walletTransactions
+              .filter(tx => tx.type === 'CREDIT')
+              .map(tx => (
+                <div 
+                  key={tx.id}
+                  className="flex items-center justify-between p-3.5 rounded-xl bg-[#F7F5EF] border border-[#E2E9E3]"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${tx.category === 'DIRECT_REFERRAL_BONUS' ? 'bg-[#D5AE62] text-[#123C32]' : 'bg-[#123C32] text-white'}`}>
+                      {tx.category === 'DIRECT_REFERRAL_BONUS' ? '₹2K' : '%'}
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-[#202B27]">{tx.description}</h4>
+                      <div className="flex items-center gap-2 text-[10px] text-[#78847D] mt-0.5">
+                        <span>Ref: {tx.referenceId}</span>
+                        <span>•</span>
+                        <span>{tx.date}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="text-right">
-                  <span className="text-xs font-bold text-[#21865A] block">
-                    +₹{tx.amount.toLocaleString('en-IN')}
-                  </span>
-                  <span className="text-[10px] text-[#78847D]">
-                    Balance after: ₹{tx.balanceAfter.toLocaleString('en-IN')}
-                  </span>
+                  <div className="text-right">
+                    <span className="text-xs font-bold text-[#21865A] block">
+                      +₹{tx.amount.toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-[10px] text-[#78847D]">
+                      Balance after: ₹{tx.balanceAfter.toLocaleString('en-IN')}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))
+          )}
         </div>
       </div>
 

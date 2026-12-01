@@ -5,6 +5,7 @@ import { Bell } from 'lucide-react';
 export const NotificationBell: React.FC = () => {
   const { 
     role, 
+    currentManager,
     notifications, 
     markNotificationRead,
     setManagerSubView,
@@ -14,7 +15,9 @@ export const NotificationBell: React.FC = () => {
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
 
-  const roleNotifs = notifications.filter(n => n.recipientRole === role);
+  const roleNotifs = notifications.filter(
+    n => n.recipientRole === role && (role === 'admin' || !n.managerId || n.managerId === currentManager.id)
+  );
   const unreadCount = roleNotifs.filter(n => !n.isRead).length;
 
   useEffect(() => {

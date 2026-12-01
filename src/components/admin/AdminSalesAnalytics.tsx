@@ -90,17 +90,17 @@ export const AdminSalesAnalytics: React.FC<AdminSalesAnalyticsProps> = ({ onTogg
         <div className="purity-card p-5">
           <span className="text-xs text-[#78847D] font-medium">Total Synchronized Sales</span>
           <div className="text-3xl font-extrabold text-[#123C32] mt-1">
-            ₹{(totalSalesAmount + 1200000).toLocaleString('en-IN')}
+            ₹{totalSalesAmount.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] text-[#21865A] font-semibold mt-1 block">
-            Across 7 referred restaurants
+            Across {restaurants.length} referred restaurants
           </span>
         </div>
 
         <div className="purity-card p-5">
           <span className="text-xs text-[#78847D] font-medium">Total Reward Liability Accrued</span>
           <div className="text-3xl font-extrabold text-[#21865A] mt-1">
-            ₹{(totalRewardsAmount + 120000).toLocaleString('en-IN')}
+            ₹{totalRewardsAmount.toLocaleString('en-IN')}
           </div>
           <span className="text-[11px] text-[#78847D] mt-1 block">
             Manager commissions & direct referral incentives

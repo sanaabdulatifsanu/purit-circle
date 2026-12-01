@@ -45,6 +45,9 @@ export interface Manager {
   customCommissionRate?: number;
   commissionRate?: number; // Custom sales commission % (e.g. 10 for 10%, 8 for 8%)
   password?: string; // Login password (e.g. 'password123')
+  firstOrderBonusClaimed?: boolean;
+  first_order_bonus_claimed?: boolean;
+  referralBonusEarned?: number;
 }
 
 export type RestaurantStatus = 'pending' | 'approved' | 'rejected' | 'active' | 'inactive';
@@ -75,6 +78,16 @@ export interface RestaurantReferral {
   monthlySales: number;
   totalSales: number;
   totalRewardsGenerated: number;
+  totalOrders?: number;
+  totalUnitsSold?: number;
+  customerId?: string;
+  referrerManagerId?: string;
+  referrerManagerName?: string;
+  referrerReferralCode?: string;
+  forwardedByReferrer?: boolean;
+  forwardedAt?: string;
+  referralBonusCredited?: boolean;
+  referralBonusAmount?: number;
 }
 
 export interface ProductSale {
@@ -87,12 +100,14 @@ export interface ProductSale {
 }
 
 export interface SalesTransaction {
-  id: string; // External Purity Tx ID
+  id: string; // External Purity Tx / Sale ID
+  invoiceNumber?: string;
   restaurantId: string;
   restaurantName: string;
   managerId: string;
   managerName: string;
   date: string;
+  createdAt?: string;
   amount: number;
   items: ProductSale[];
   rewardAmount: number;
@@ -152,8 +167,17 @@ export interface NotificationItem {
   type: 'success' | 'warning' | 'info' | 'error';
   timestamp: string;
   isRead: boolean;
+  status?: 'pending' | 'approved' | 'converted' | 'rejected';
+  kind?: 'referral_restaurant_added' | 'referral_bonus_credited' | 'verification' | 'system';
   linkAction?: string;
   restaurantId?: string;
+  forwardedByReferrer?: boolean;
+  referrerManagerId?: string;
+  referrerManagerName?: string;
+  referrerReferralCode?: string;
+  downlineManagerId?: string;
+  referralBonusCredited?: boolean;
+  referralBonusAmount?: number;
   verificationData?: {
     restaurantName: string;
     ownerName: string;

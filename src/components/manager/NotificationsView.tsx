@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { RestaurantReferral } from '../../types';
 import { 
   Bell, 
   CheckCircle2, 
@@ -16,31 +17,67 @@ import {
   Clock,
   Sparkles,
   ChevronDown,
-  ChevronRight
+  ChevronRight,
+  Building2,
+  Send
 } from 'lucide-react';
 
 export const NotificationsView: React.FC = () => {
   const { 
     role, 
+    currentManager,
     notifications, 
     markNotificationRead, 
     setAdminSubView,
     setClaimsViewMode,
     restaurants, 
     allManagers, 
+    forwardRestaurantToAdmin,
     approveRestaurant, 
+    convertToPuritCustomer,
     rejectRestaurant 
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'all' | 'verifications' | 'system'>('all');
-  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  
+  // Convert to Purit Customer modal state
+  const [convertTarget, setConvertTarget] = useState<{ id: string; name: string; managerName: string; managerCode: string; existingPurityId?: string } | null>(null);
+  const [purityCustomerId, setPurityCustomerId] = useState('');
+  const [isConverting, setIsConverting] = useState(false);
+  const [processingId, setProcessingId] = useState<string | null>(null);
 
   const toggleExpand = (id: string) => {
     setExpandedIds(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const roleNotifs = notifications.filter(n => n.recipientRole === role);
+  const openConvertModal = (restaurantId: string, restName: string, mgrName: string, mgrCode: string, existingId?: string) => {
+    const autoId = existingId || `PUR-BLR-${Math.floor(1000 + Math.random() * 9000)}`;
+    setConvertTarget({
+      id: restaurantId,
+      name: restName,
+      managerName: mgrName,
+      managerCode: mgrCode,
+      existingPurityId: autoId,
+    });
+    setPurityCustomerId(autoId);
+  };
+
+  const handleConfirmConversion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!convertTarget || isConverting) return;
+    setIsConverting(true);
+    const res = await convertToPuritCustomer(convertTarget.id, purityCustomerId);
+    setIsConverting(false);
+    setConvertTarget(null);
+    setActionFeedback({ type: res.success ? 'success' : 'error', message: res.message });
+    setTimeout(() => setActionFeedback(null), 5000);
+  };
+
+  const roleNotifs = notifications.filter(
+    n => n.recipientRole === role && (role === 'admin' || !n.managerId || n.managerId === currentManager.id)
+  );
 
   const verificationNotifs = roleNotifs.filter(n => n.restaurantId || n.verificationData);
   const systemNotifs = roleNotifs.filter(n => !n.restaurantId && !n.verificationData);
@@ -51,15 +88,36 @@ export const NotificationsView: React.FC = () => {
       ? verificationNotifs 
       : systemNotifs;
 
-  const handleApprove = (restaurantId: string, restaurantName: string) => {
-    approveRestaurant(restaurantId);
-    setActionFeedback(`"${restaurantName}" has been approved! Linked sales activated and added to Active Restaurants.`);
-    setTimeout(() => setActionFeedback(null), 4000);
+  const handleApprove = async (restaurantId: string, restaurantName: string) => {
+    if (processingId === restaurantId) return;
+    setProcessingId(restaurantId);
+    const res = await approveRestaurant(restaurantId);
+    setProcessingId(null);
+    setActionFeedback({
+      type: res.success ? 'success' : 'error',
+      message: res.success ? res.message : res.message,
+    });
+    setTimeout(() => setActionFeedback(null), 5000);
   };
 
-  const handleReject = (restaurantId: string, restaurantName: string) => {
-    rejectRestaurant(restaurantId, 'Declined by Admin verification');
-    setActionFeedback(`"${restaurantName}" has been rejected.`);
+  const handleForwardToAdmin = async (restaurantId: string) => {
+    if (processingId === restaurantId) return;
+    setProcessingId(restaurantId);
+    const res = await forwardRestaurantToAdmin(restaurantId);
+    setProcessingId(null);
+    setActionFeedback({
+      type: res.success ? 'success' : 'error',
+      message: res.message,
+    });
+    setTimeout(() => setActionFeedback(null), 5000);
+  };
+
+  const handleReject = async (restaurantId: string, restaurantName: string) => {
+    if (processingId === restaurantId) return;
+    setProcessingId(restaurantId);
+    await rejectRestaurant(restaurantId, 'Declined by Admin verification');
+    setProcessingId(null);
+    setActionFeedback({ type: 'error', message: `"${restaurantName}" has been rejected.` });
     setTimeout(() => setActionFeedback(null), 4000);
   };
 
@@ -75,14 +133,24 @@ export const NotificationsView: React.FC = () => {
 
       {/* Success / Action Feedback Banner */}
       {actionFeedback && (
-        <div className="bg-[#21865A]/10 border border-[#21865A]/30 text-[#21865A] p-4 rounded-xl text-xs flex items-center justify-between gap-3 animate-in fade-in duration-200">
+        <div
+          className={`p-4 rounded-xl text-xs flex items-center justify-between gap-3 animate-in fade-in duration-200 border ${
+            actionFeedback.type === 'success'
+              ? 'bg-[#21865A]/10 border-[#21865A]/30 text-[#21865A]'
+              : 'bg-[#D9534F]/10 border-[#D9534F]/30 text-[#D9534F]'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#21865A]" />
-            <span className="font-semibold">{actionFeedback}</span>
+            {actionFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#21865A]" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#D9534F]" />
+            )}
+            <span className="font-semibold">{actionFeedback.message}</span>
           </div>
           <button 
             onClick={() => setActionFeedback(null)}
-            className="text-[#21865A] hover:opacity-75"
+            className="hover:opacity-75"
           >
             <X className="w-4 h-4" />
           </button>
@@ -146,8 +214,23 @@ export const NotificationsView: React.FC = () => {
                               'A1001';
 
               const currentStatus = linkedRestaurant?.status || 'pending';
-              const isApproved = currentStatus === 'active' || currentStatus === 'approved';
-              const isRejected = currentStatus === 'rejected';
+              const isApproved =
+                currentStatus === 'active' ||
+                currentStatus === 'approved' ||
+                notif.status === 'converted' ||
+                notif.status === 'approved' ||
+                notif.title.includes('Converted');
+              const isRejected = currentStatus === 'rejected' || notif.status === 'rejected';
+              const targetId = linkedRestaurant?.id || notif.restaurantId || notif.id;
+              const isRowBusy = processingId === targetId;
+              const isForwarded = Boolean(notif.forwardedByReferrer || linkedRestaurant?.forwardedByReferrer);
+              const referrerName =
+                notif.referrerManagerName ||
+                linkedRestaurant?.referrerManagerName ||
+                'Referring Manager';
+              const isBonusCredited = Boolean(
+                notif.referralBonusCredited || linkedRestaurant?.referralBonusCredited
+              );
               const isExpanded = Boolean(expandedIds[notif.id]);
               const isUnread = !notif.isRead;
 
@@ -190,6 +273,12 @@ export const NotificationsView: React.FC = () => {
                           <span className="text-[10px] font-semibold bg-[#1B6B50]/10 text-[#1B6B50] px-2 py-0.5 rounded-md">
                             Referring Manager • Code: {mgrCode}
                           </span>
+                          {isForwarded && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#D5AE62]/20 text-[#123C32] border border-[#D5AE62]/50 px-2 py-0.5 rounded-full shrink-0">
+                              <Sparkles className="w-3 h-3 text-[#D5AE62]" />
+                              Forwarded by {referrerName}
+                            </span>
+                          )}
                         </div>
                         <p className={`text-xs mt-0.5 flex items-center gap-1 ${isUnread ? 'text-[#78847D]' : 'text-[#111827]'}`}>
                           <Clock className={`w-3.5 h-3.5 ${isUnread ? 'text-[#78847D]' : 'text-[#111827]'}`} />
@@ -201,9 +290,17 @@ export const NotificationsView: React.FC = () => {
                     {/* Status / Action Buttons + Dropdown Chevron */}
                     <div className="flex items-center justify-end gap-2 shrink-0">
                       {isApproved ? (
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30">
-                          <CheckCircle2 className="w-4 h-4 text-[#21865A]" />
-                          <span>Approved</span>
+                        <div className="flex items-center gap-2">
+                          {(linkedRestaurant?.mappedPurityId || linkedRestaurant?.existingPurityCustomerId) && (
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-[#1B6B50]/15 text-[#1B6B50] border border-[#1B6B50]/30">
+                              <Building2 className="w-3.5 h-3.5 text-[#1B6B50]" />
+                              <span>Purit Customer: {linkedRestaurant.mappedPurityId || linkedRestaurant.existingPurityCustomerId}</span>
+                            </div>
+                          )}
+                          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30">
+                            <CheckCircle2 className="w-4 h-4 text-[#21865A]" />
+                            <span>Approved</span>
+                          </div>
                         </div>
                       ) : isRejected ? (
                         <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-[#D9534F]/15 text-[#D9534F] border border-[#D9534F]/30">
@@ -211,30 +308,50 @@ export const NotificationsView: React.FC = () => {
                           <span>Rejected</span>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                          {role === 'admin' && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isUnread) markNotificationRead(notif.id);
+                                const targetId = linkedRestaurant?.id || notif.restaurantId || notif.id;
+                                const existingPuritId = linkedRestaurant?.mappedPurityId || linkedRestaurant?.existingPurityCustomerId;
+                                openConvertModal(targetId, restName, mgrName, mgrCode, existingPuritId);
+                              }}
+                              className="px-3.5 py-1.5 bg-gradient-to-r from-[#1B6B50] to-[#0E3B2E] hover:from-[#165640] hover:to-[#0A2B21] text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all transform hover:scale-[1.02] border border-[#21865A]/30"
+                              title="Convert this restaurant into an official Purit Customer on the main Purit website"
+                            >
+                              <Building2 className="w-3.5 h-3.5 text-[#E6F4EA]" />
+                              <span>Convert to Purit Customer</span>
+                            </button>
+                          )}
                           <button
                             type="button"
+                            disabled={isRowBusy}
                             onClick={(e) => {
                               e.stopPropagation();
                               if (isUnread) markNotificationRead(notif.id);
-                              if (linkedRestaurant) {
-                                handleApprove(linkedRestaurant.id, restName);
-                              }
+                              handleApprove(targetId, restName);
                             }}
-                            className="px-3.5 py-1.5 bg-[#21865A] hover:bg-[#1B6B50] text-white rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition-colors"
+                            className="px-3.5 py-1.5 bg-[#21865A] hover:bg-[#1B6B50] disabled:opacity-50 text-white rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition-colors"
                           >
-                            <Check className="w-3.5 h-3.5" /> Approve
+                            <Check className="w-3.5 h-3.5" />{' '}
+                            {isRowBusy
+                              ? 'Saving...'
+                              : isForwarded && !isBonusCredited
+                                ? 'Approve & Credit Bonus'
+                                : 'Approve'}
                           </button>
                           <button
                             type="button"
+                            disabled={isRowBusy}
                             onClick={(e) => {
                               e.stopPropagation();
                               if (isUnread) markNotificationRead(notif.id);
-                              if (linkedRestaurant) {
-                                handleReject(linkedRestaurant.id, restName);
-                              }
+                              handleReject(targetId, restName);
                             }}
-                            className="px-3 py-1.5 rounded-xl border border-[#D9534F]/40 text-[#D9534F] hover:bg-[#D9534F]/10 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                            className="px-3 py-1.5 rounded-xl border border-[#D9534F]/40 text-[#D9534F] hover:bg-[#D9534F]/10 disabled:opacity-50 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                           >
                             <X className="w-3.5 h-3.5" /> Reject
                           </button>
@@ -366,9 +483,155 @@ export const NotificationsView: React.FC = () => {
                           "{remarks || 'No additional notes provided by manager.'}"
                         </p>
                       </div>
+
+                      {/* Convert to Purit Customer Banner in Expanded View */}
+                      {role === 'admin' && linkedRestaurant && !isApproved && !isRejected && (
+                        <div className="pt-3 border-t border-[#E2E9E3]">
+                          <div className="bg-[#1B6B50]/5 border border-[#1B6B50]/20 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-start gap-2.5">
+                              <Building2 className="w-5 h-5 text-[#1B6B50] shrink-0 mt-0.5" />
+                              <div>
+                                <h4 className="text-xs font-bold text-[#123C32]">Ready for Official Purit ERP?</h4>
+                                <p className="text-[11px] text-[#78847D]">
+                                  Convert "{restName}" to an active Purit Customer so it immediately syncs with the main Purit website.
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const targetId = linkedRestaurant?.id || notif.restaurantId || notif.id;
+                                const existingPuritId = linkedRestaurant?.mappedPurityId || linkedRestaurant?.existingPurityCustomerId;
+                                openConvertModal(targetId, restName, mgrName, mgrCode, existingPuritId);
+                              }}
+                              className="px-3.5 py-2 bg-[#1B6B50] hover:bg-[#123C32] text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition-all shrink-0"
+                            >
+                              <Building2 className="w-4 h-4" /> Convert to Purit Customer
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                       </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            // Manager Referral Notification Card (Step 1 & Step 2: Referred Manager Added a Restaurant -> Send to Admin)
+            if (role === 'manager' && notif.kind === 'referral_restaurant_added') {
+              const linkedRestaurant = restaurants.find(r => r.id === notif.restaurantId);
+              const targetId = linkedRestaurant?.id || notif.restaurantId || notif.id;
+              const isForwarded = Boolean(notif.forwardedByReferrer || linkedRestaurant?.forwardedByReferrer);
+              const isApproved =
+                linkedRestaurant?.status === 'active' ||
+                linkedRestaurant?.status === 'approved' ||
+                notif.status === 'approved';
+              const isRejected = linkedRestaurant?.status === 'rejected' || notif.status === 'rejected';
+              const isBonusCredited = Boolean(
+                notif.referralBonusCredited || linkedRestaurant?.referralBonusCredited
+              );
+              const isRowBusy = processingId === targetId;
+              const isUnread = !notif.isRead;
+              const restName = linkedRestaurant?.restaurantName || notif.verificationData?.restaurantName || 'Restaurant';
+              const downlineName = linkedRestaurant?.managerName || notif.verificationData?.managerName || 'Referred Manager';
+              const downlineCode = linkedRestaurant?.managerReferralCode || notif.verificationData?.managerReferralCode || '';
+              const phone = linkedRestaurant?.mobile || notif.verificationData?.phone || '';
+              const city = linkedRestaurant?.city || notif.verificationData?.city || '';
+
+              return (
+                <div
+                  key={notif.id}
+                  onClick={() => {
+                    if (isUnread) markNotificationRead(notif.id);
+                  }}
+                  className={`p-4 sm:p-5 rounded-2xl border transition-all ${
+                    isUnread
+                      ? 'bg-[#FFFFFF] border-[#0E3B2E]/30 border-l-4 border-l-[#D5AE62] shadow-subtle'
+                      : 'bg-[#FFFFFF] border-[#E2E9E3] shadow-2xs'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-[#D5AE62]/20 text-[#123C32] flex items-center justify-center shrink-0 mt-0.5">
+                        <Store className="w-4 h-4 text-[#1B6B50]" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-xs font-bold text-[#123C32]">{notif.title}</h4>
+                          {downlineCode && (
+                            <span className="font-mono text-[10px] font-bold bg-[#1B6B50]/10 text-[#1B6B50] px-2 py-0.5 rounded">
+                              {downlineName} ({downlineCode})
+                            </span>
+                          )}
+                          {isBonusCredited ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2 py-0.5 rounded-full">
+                              <Sparkles className="w-3 h-3" /> Bonus Credited ✓
+                            </span>
+                          ) : isApproved ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2 py-0.5 rounded-full">
+                              <CheckCircle2 className="w-3 h-3" /> Approved
+                            </span>
+                          ) : isRejected ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#D9534F]/15 text-[#D9534F] border border-[#D9534F]/30 px-2 py-0.5 rounded-full">
+                              <XCircle className="w-3 h-3" /> Rejected
+                            </span>
+                          ) : isForwarded ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#1B6B50]/10 text-[#1B6B50] border border-[#1B6B50]/30 px-2 py-0.5 rounded-full">
+                              <CheckCircle2 className="w-3 h-3" /> Sent to Admin
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2 py-0.5 rounded-full">
+                              Action Required
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#202B27] mt-1 font-medium">{notif.message}</p>
+                        {(phone || city) && (
+                          <p className="text-[11px] text-[#78847D] mt-1 flex items-center gap-2 flex-wrap">
+                            {phone && (
+                              <span className="inline-flex items-center gap-1">
+                                <Phone className="w-3 h-3 text-[#1B6B50]" /> {phone}
+                              </span>
+                            )}
+                            {city && (
+                              <span className="inline-flex items-center gap-1">
+                                <MapPin className="w-3 h-3 text-[#1B6B50]" /> {city}
+                              </span>
+                            )}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end shrink-0">
+                      {isForwarded || isApproved ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 flex items-center gap-1.5 cursor-default"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Sent to Admin ✓</span>
+                        </button>
+                      ) : !isRejected ? (
+                        <button
+                          type="button"
+                          disabled={isRowBusy}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isUnread) markNotificationRead(notif.id);
+                            handleForwardToAdmin(targetId);
+                          }}
+                          className="px-3.5 py-2 bg-[#123C32] hover:bg-[#1B6B50] disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Send className="w-3.5 h-3.5 text-[#D5AE62]" />
+                          <span>{isRowBusy ? 'Sending...' : 'Send to Admin for Approval'}</span>
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -450,6 +713,134 @@ export const NotificationsView: React.FC = () => {
           })
         )}
       </div>
+
+      {/* Modal: Convert to Purit Customer */}
+      {convertTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+          <div 
+            className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl p-6 max-w-md w-full shadow-2xl relative space-y-5 animate-in zoom-in-95 duration-200"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="convert-modal-title"
+          >
+            {/* Close Button */}
+            <button
+              type="button"
+              onClick={() => !isConverting && setConvertTarget(null)}
+              disabled={isConverting}
+              className="absolute top-4 right-4 p-1.5 rounded-lg text-[#78847D] hover:text-[#123C32] hover:bg-[#F7F5EF] transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            {/* Header */}
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl shrink-0 bg-[#1B6B50]/10 text-[#1B6B50]">
+                <Building2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 id="convert-modal-title" className="text-base font-bold text-[#123C32]">
+                  Convert to Purit Customer
+                </h3>
+                <p className="text-xs text-[#78847D] mt-0.5">
+                  Register this restaurant directly on the main Purit website (Purit ERP) as an official active customer.
+                </p>
+              </div>
+            </div>
+
+            {/* Restaurant Info Summary */}
+            <div className="bg-[#F7F5EF] border border-[#E2E9E3] rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider block">
+                    Restaurant
+                  </span>
+                  <span className="font-bold text-sm text-[#123C32]">{convertTarget.name}</span>
+                </div>
+                <span className="text-xs font-semibold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/20 px-2 py-0.5 rounded-full">
+                  Verified Referral
+                </span>
+              </div>
+              <div className="pt-2 border-t border-[#E2E9E3] flex items-center justify-between text-xs">
+                <span className="text-[#78847D]">Referring Manager:</span>
+                <span className="font-medium text-[#123C32]">
+                  {convertTarget.managerName} ({convertTarget.managerCode})
+                </span>
+              </div>
+            </div>
+
+            {/* Form */}
+            <form onSubmit={handleConfirmConversion} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#123C32] mb-1">
+                  Purit ERP Customer ID (Org ID)
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    required
+                    value={purityCustomerId}
+                    onChange={(e) => setPurityCustomerId(e.target.value.toUpperCase())}
+                    placeholder="e.g. PUR-BLR-4441"
+                    className="w-full px-3.5 py-2.5 text-xs font-mono font-bold bg-[#F7F5EF] border border-[#D5DDD7] rounded-xl focus:outline-none focus:border-[#1B6B50] focus:ring-1 focus:ring-[#1B6B50] text-[#123C32]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPurityCustomerId(`PUR-BLR-${Math.floor(1000 + Math.random() * 9000)}`)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-[10px] font-semibold text-[#1B6B50] bg-[#1B6B50]/10 hover:bg-[#1B6B50]/20 rounded-lg transition-colors"
+                  >
+                    Auto Generate
+                  </button>
+                </div>
+                <p className="text-[10px] text-[#78847D] mt-1">
+                  This unique ID is synced to the Supabase customer registry (<code className="text-[#1B6B50]">orgId</code>) and mapped for sales tracking.
+                </p>
+              </div>
+
+              {/* Benefits Banner */}
+              <div className="bg-[#21865A]/5 border border-[#21865A]/20 rounded-xl p-3 text-[11px] text-[#1B6B50] space-y-1">
+                <div className="flex items-center gap-1.5 font-medium">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#21865A] shrink-0" />
+                  <span>Added as active customer to original Purit ERP database</span>
+                </div>
+                <div className="flex items-center gap-1.5 font-medium">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#21865A] shrink-0" />
+                  <span>Referring manager receives instant confirmation</span>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setConvertTarget(null)}
+                  disabled={isConverting}
+                  className="px-4 py-2 border border-[#D5DDD7] text-[#78847D] hover:text-[#123C32] rounded-xl text-xs font-semibold hover:bg-[#F7F5EF] transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isConverting || !purityCustomerId.trim()}
+                  className="px-5 py-2 bg-gradient-to-r from-[#1B6B50] to-[#0E3B2E] hover:from-[#165640] hover:to-[#0A2B21] text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-2 transition-all disabled:opacity-50"
+                >
+                  {isConverting ? (
+                    <>
+                      <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      <span>Converting to Purit...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Building2 className="w-4 h-4" />
+                      <span>Confirm & Convert</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

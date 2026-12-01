@@ -25,6 +25,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
     setRole, 
     verifyAdminCode, 
     registerManager, 
+    loginAsManager,
     allManagers 
   } = useApp();
 
@@ -57,17 +58,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
 
   if (!isOpen) return null;
 
-  const handleManagerLogin = (e: React.FormEvent) => {
+  const handleManagerLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setFeedback({ type: 'success', message: 'Logged in successfully as Manager!' });
-    setTimeout(() => {
-      setRole('manager');
-      setFeedback(null);
-      onClose();
-    }, 1000);
+    setFeedback(null);
+    const res = await loginAsManager(loginMobile.trim(), loginPassword.trim());
+    if (res.success) {
+      setFeedback({ type: 'success', message: res.message });
+      setTimeout(() => {
+        setFeedback(null);
+        onClose();
+      }, 1000);
+    } else {
+      setFeedback({ type: 'error', message: res.message });
+    }
   };
 
-  const handleManagerRegister = (e: React.FormEvent) => {
+  const handleManagerRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
 
@@ -81,10 +87,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
       return;
     }
 
-    const result = registerManager({
+    const result = await registerManager({
       name: regName,
       mobile: regMobile,
-      referralCode: regReferralCode.trim()
+      referralCode: regReferralCode.trim(),
+      password: regPassword,
     });
 
     if (result.success) {

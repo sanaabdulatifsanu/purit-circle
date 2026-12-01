@@ -31,6 +31,7 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onToggleSidebar })
     restaurants, 
     salesTransactions, 
     rewardClaims, 
+    directReferralBonus,
     setAdminSubView,
     setClaimsViewMode 
   } = useApp();
@@ -55,7 +56,37 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onToggleSidebar })
     };
   }, [showNotifDropdown]);
 
-  const totalRewards = salesTransactions.reduce((acc, curr) => acc + curr.rewardAmount, 0);
+  // Live Sales Commissions across all managers (respects each manager's commissionRate)
+  const totalSalesCommissions = allManagers.reduce(
+    (sum, m) => sum + (Number(m.totalRewardsEarned) || 0),
+    0
+  );
+
+  // Direct Referral Bonuses: ₹2,000 (directReferralBonus) per referred manager with >= 1 qualifying order in public.sales
+  const qualifiedReferralBonusCount = allManagers.filter(m => {
+    const refCode = m.referredByCode?.trim().toUpperCase();
+    if (!refCode || refCode === 'ROOT' || refCode === 'ADMIN') return false;
+    if (m.firstOrderBonusClaimed) return true;
+
+    const mgrRestaurants = restaurants.filter(
+      r => r.managerId === m.id && (r.status === 'active' || r.status === 'approved')
+    );
+
+    return salesTransactions.some(
+      tx =>
+        (Number(tx.amount) || 0) > 0 &&
+        (tx.managerId === m.id ||
+          mgrRestaurants.some(
+            r =>
+              r.id === tx.restaurantId ||
+              (r.customerId && r.customerId === tx.restaurantId) ||
+              (r.mappedPurityId && r.mappedPurityId === tx.restaurantId)
+          ))
+    );
+  }).length;
+
+  const totalReferralBonuses = qualifiedReferralBonusCount * (directReferralBonus || 2000);
+  const totalRewards = totalSalesCommissions + totalReferralBonuses;
   const pendingApprovals = restaurants.filter(r => r.status === 'pending');
   const activeRestaurants = restaurants.filter(r => r.status === 'active');
   const pendingClaims = rewardClaims.filter(c => c.status === 'pending');
@@ -199,8 +230,10 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onToggleSidebar })
             <span className="text-[11px] font-medium">Total Rewards</span>
             <Sparkles className="w-3.5 h-3.5 text-[#D5AE62]" />
           </div>
-          <div className="text-2xl font-bold text-[#123C32]">₹{(totalRewards + 120000).toLocaleString('en-IN')}</div>
-          <span className="text-[10px] text-[#78847D] mt-1 block">Sales + Direct referrals</span>
+          <div className="text-2xl font-bold text-[#123C32]">₹{totalRewards.toLocaleString('en-IN')}</div>
+          <span className="text-[10px] text-[#78847D] mt-1 block">
+            ₹{totalSalesCommissions.toLocaleString('en-IN')} Sales + ₹{totalReferralBonuses.toLocaleString('en-IN')} Referral
+          </span>
         </div>
 
         <div className="purity-card p-4 hover:border-[#D9534F] transition-colors">

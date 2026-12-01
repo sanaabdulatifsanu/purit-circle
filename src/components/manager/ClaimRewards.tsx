@@ -375,7 +375,7 @@ export const ClaimRewards: React.FC = () => {
                       ? 'e.g. Passport No: X1234567, preferred travel in December 2026, departure from Kochi or Bengaluru...'
                       : selectedReward.category === 'gadget'
                       ? 'e.g. Plot No 14, 2nd Cross, MG Road, Kochi, Kerala - 682001'
-                      : 'e.g. HDFC Bank, A/C: 501002941029, IFSC: HDFC0001234, Name: Rajesh Kumar'
+                      : 'e.g. Bank Name, Account Number, IFSC Code, Account Holder Name'
                   }
                   value={claimNotes}
                   onChange={e => setClaimNotes(e.target.value)}

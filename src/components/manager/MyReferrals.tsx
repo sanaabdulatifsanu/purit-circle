@@ -127,7 +127,13 @@ export const MyReferrals: React.FC = () => {
                 </tr>
               ) : (
                 myReferredManagers.map(mgr => {
-                  const hasQualifying = mgr.totalSalesGenerated >= directReferralThreshold;
+                  const managerRestaurants = restaurants.filter(
+                    r => (r.managerId === mgr.id || (mgr.name && r.managerName?.toLowerCase() === mgr.name.toLowerCase())) && r.status === 'active'
+                  );
+                  const approvedOutlets = Math.max(mgr.referredRestaurantsCount || 0, managerRestaurants.length);
+                  const hasOutlets = approvedOutlets > 0;
+                  const isApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+
                   return (
                     <tr key={mgr.id} className="hover:bg-[#F7F5EF] transition-colors">
                       <td className="py-3 px-4">
@@ -144,7 +150,7 @@ export const MyReferrals: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-4 font-medium text-[#202B27]">
-                        {mgr.referredRestaurantsCount} outlets
+                        {approvedOutlets} {approvedOutlets === 1 ? 'outlet' : 'outlets'}
                       </td>
 
                       <td className="py-3 px-4 font-bold text-[#123C32]">
@@ -152,13 +158,17 @@ export const MyReferrals: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-4 text-center">
-                        {hasQualifying ? (
+                        {isApproved ? (
                           <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> {formattedBonus} Credited
+                            <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Credited
+                          </span>
+                        ) : hasOutlets ? (
+                          <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[11px]">
+                            <Clock className="w-3.5 h-3.5" /> Pending Admin Approval
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-medium text-[11px]">
-                            <Clock className="w-3.5 h-3.5" /> Awaiting Qualifying Order
+                          <span className="inline-flex items-center gap-1 bg-[#78847D]/10 text-[#78847D] border border-[#78847D]/30 px-2.5 py-0.5 rounded-full font-medium text-[11px]">
+                            <Clock className="w-3.5 h-3.5" /> Awaiting Restaurant Onboarding
                           </span>
                         )}
                       </td>

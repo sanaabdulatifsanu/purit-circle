@@ -36,7 +36,9 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
   const { 
     allManagers, 
     toggleManagerStatus, 
-    rewardClaims 
+    rewardClaims,
+    defaultCommissionRate,
+    updateManagerPassword 
   } = useApp();
 
   const [search, setSearch] = useState('');
@@ -47,8 +49,12 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
 
   // Password View Modal state
   const [passwordModalManager, setPasswordModalManager] = useState<Manager | null>(null);
-  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showCurrentPassword, setShowCurrentPassword] = useState(true);
   const [copiedPassword, setCopiedPassword] = useState(false);
+  const [isEditingPassword, setIsEditingPassword] = useState(false);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [passwordFeedback, setPasswordFeedback] = useState<string | null>(null);
+  const [isSavingPassword, setIsSavingPassword] = useState(false);
 
   // Manager Profile view state (controlled when parent passes props, otherwise local fallback)
   const [internalProfileId, setInternalProfileId] = useState<string | null>(null);
@@ -98,24 +104,60 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
 
   // Open Password Modal
   const handleOpenPasswordModal = (mgr: Manager) => {
-    setPasswordModalManager(mgr);
-    setShowCurrentPassword(false);
+    const resolvedPass = 
+      mgr.password ||
+      localStorage.getItem(`purit_manager_password_${mgr.id}`) ||
+      localStorage.getItem(`purit_manager_password_${mgr.mobile}`) ||
+      localStorage.getItem(`purit_manager_password_${mgr.referralCode}`) ||
+      (mgr.name?.toLowerCase() === 'shaima' ? 'shaima' :
+       mgr.name?.toLowerCase() === 'shabna' ? 'shabna' :
+       mgr.name?.toLowerCase().includes('sana') ? 'sanu@2004' : '');
+
+    setPasswordModalManager({ ...mgr, password: resolvedPass });
+    setShowCurrentPassword(true);
     setCopiedPassword(false);
+    setIsEditingPassword(false);
+    setNewPasswordInput('');
+    setPasswordFeedback(null);
   };
 
   // Copy password to clipboard
   const handleCopyPassword = () => {
     if (!passwordModalManager) return;
-    const pwd = passwordModalManager.password || 'password123';
+    const pwd = passwordModalManager.password || '';
+    if (!pwd) return;
     navigator.clipboard.writeText(pwd);
     setCopiedPassword(true);
     setTimeout(() => setCopiedPassword(false), 2000);
   };
 
+  // Save/Set Manager Password
+  const handleSavePassword = async () => {
+    if (!passwordModalManager) return;
+    const trimmed = newPasswordInput.trim();
+    if (!trimmed || trimmed.length < 4) {
+      setPasswordFeedback('Password must be at least 4 characters long.');
+      return;
+    }
+    setIsSavingPassword(true);
+    const res = await updateManagerPassword(passwordModalManager.id, trimmed);
+    setIsSavingPassword(false);
+    if (res.success) {
+      setPasswordModalManager(prev => prev ? { ...prev, password: trimmed } : null);
+      setPasswordFeedback(`Password saved! Manager credentials are now synced.`);
+      setIsEditingPassword(false);
+      setNewPasswordInput('');
+      setShowCurrentPassword(true);
+      setTimeout(() => setPasswordFeedback(null), 4000);
+    } else {
+      setPasswordFeedback(res.message);
+    }
+  };
+
 
   // Calculate manager wallet balance based ONLY on sales commission minus redeemed/claimed amounts
   const getManagerCalculatedWallet = (mgr: Manager) => {
-    const commissionRate = mgr.commissionRate ?? 10;
+    const commissionRate = mgr.commissionRate ?? defaultCommissionRate ?? 10;
     const sales = mgr.totalSalesGenerated || 0;
     
     // Sum redeemed/claimed amounts (completed, approved, or pending claims)
@@ -221,8 +263,19 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
 
                     {/* Referred By */}
                     <td className="py-3.5 px-4">
-                      <span className="font-medium text-[#202B27]">{mgr.referredByName || 'Root System'}</span>
-                      <span className="text-[10px] font-mono text-[#78847D] block">({mgr.referredByCode || '1001'})</span>
+                      {(() => {
+                        const upline = allManagers.find(u => 
+                          (mgr.referredByCode && u.referralCode?.trim().toUpperCase() === mgr.referredByCode.trim().toUpperCase()) ||
+                          (mgr.referredByCode === '1001' && (u.referralCode === 'A1001' || u.name?.toLowerCase().includes('sana')))
+                        );
+                        const personName = mgr.referredByName || upline?.name || (mgr.referredByCode === '1001' ? 'Sana Abdulatif' : 'Sana Abdulatif');
+                        return (
+                          <>
+                            <span className="font-medium text-[#202B27]">{personName}</span>
+                            <span className="text-[10px] font-mono text-[#78847D] block">({mgr.referredByCode || '1001'})</span>
+                          </>
+                        );
+                      })()}
                     </td>
 
                     {/* Referred Restaurants */}
@@ -337,53 +390,119 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
               </label>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 bg-[#FFFFFF] border border-[#E2E9E3] rounded-xl px-3 py-2 flex items-center justify-between shadow-2xs">
-                  <span className="font-mono text-xs font-semibold text-[#123C32]">
+                  <span className={`font-mono text-sm ${passwordModalManager.password ? 'font-bold text-[#123C32]' : 'text-xs text-[#78847D] italic'}`}>
                     {showCurrentPassword 
-                      ? (passwordModalManager.password || 'password123') 
+                      ? (passwordModalManager.password || 'Not recorded on this device yet') 
                       : '••••••••••••'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                    className="text-[#78847D] hover:text-[#123C32] p-1 transition-colors"
-                    title={showCurrentPassword ? 'Hide password' : 'Show password'}
-                    aria-label={showCurrentPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showCurrentPassword ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
+                  {passwordModalManager.password && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                      className="text-[#78847D] hover:text-[#123C32] p-1 transition-colors"
+                      title={showCurrentPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showCurrentPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showCurrentPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleCopyPassword}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-all shadow-2xs ${
-                    copiedPassword
-                      ? 'bg-[#21865A] text-white border-[#21865A]'
-                      : 'bg-[#FFFFFF] border-[#E2E9E3] text-[#123C32] hover:bg-[#F7F5EF]'
-                  }`}
-                  title="Copy password to clipboard"
-                >
-                  {copiedPassword ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5 text-[#78847D]" />
-                      <span>Copy</span>
-                    </>
-                  )}
-                </button>
+                {passwordModalManager.password && (
+                  <button
+                    type="button"
+                    onClick={handleCopyPassword}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-all shadow-2xs ${
+                      copiedPassword
+                        ? 'bg-[#21865A] text-white border-[#21865A]'
+                        : 'bg-[#FFFFFF] border-[#E2E9E3] text-[#123C32] hover:bg-[#F7F5EF]'
+                    }`}
+                    title="Copy password to clipboard"
+                  >
+                    {copiedPassword ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Copied!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[#78847D]" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
               <p className="text-[11px] text-[#78847D] flex items-center gap-1 mt-1">
                 <Info className="w-3 h-3 text-[#1B6B50] shrink-0" />
                 <span>Managers sign in using mobile number <strong>{passwordModalManager.mobile}</strong> and this password.</span>
               </p>
+
+              {/* Feedback toast */}
+              {passwordFeedback && (
+                <div className={`p-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 mt-2 ${
+                  passwordFeedback.includes('successfully') || passwordFeedback.includes('saved')
+                    ? 'bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30'
+                    : 'bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/30'
+                }`}>
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{passwordFeedback}</span>
+                </div>
+              )}
+
+              {/* Set or Change Password Tool */}
+              <div className="pt-2 border-t border-[#E2E9E3]/70 mt-3">
+                {!isEditingPassword ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditingPassword(true);
+                      setNewPasswordInput(passwordModalManager.password || '');
+                    }}
+                    className="text-xs font-bold text-[#1B6B50] hover:text-[#123C32] hover:underline flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{passwordModalManager.password ? 'Change or Reset Password' : 'Set Manager Password'}</span>
+                  </button>
+                ) : (
+                  <div className="space-y-2 bg-[#F7F5EF]/80 border border-[#E2E9E3] rounded-xl p-3 mt-1">
+                    <label className="text-[11px] font-bold text-[#123C32] block">
+                      Enter Real / Actual Password
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={newPasswordInput}
+                        onChange={(e) => setNewPasswordInput(e.target.value)}
+                        placeholder="Enter manager's password..."
+                        className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#E2E9E3] rounded-lg font-mono focus:outline-none focus:border-[#123C32]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSavePassword}
+                        disabled={isSavingPassword}
+                        className="px-3 py-1.5 bg-[#123C32] hover:bg-[#1B6B50] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        {isSavingPassword ? 'Saving...' : 'Save Password'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingPassword(false);
+                          setNewPasswordInput('');
+                        }}
+                        className="px-2.5 py-1.5 text-xs text-[#78847D] hover:text-[#123C32] transition-colors"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center justify-end pt-4 border-t border-[#E2E9E3]">
