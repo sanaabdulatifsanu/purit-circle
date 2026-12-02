@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, resolveReferrerInfo } from '../../context/AppContext';
 import { Sparkles, CheckCircle2, Clock, Check, AlertCircle } from 'lucide-react';
 
 export const AdminReferralRewards: React.FC = () => {
@@ -87,10 +87,17 @@ export const AdminReferralRewards: React.FC = () => {
                     </td>
 
                     <td className="py-3 px-4">
-                      <span className="font-semibold text-[#202B27] block">
-                        {allManagers.find(m => m.referralCode === mgr.referredByCode)?.name || 'Referring Manager'}
-                      </span>
-                      <span className="font-mono text-[10px] text-[#1B6B50]">Code: {mgr.referredByCode}</span>
+                      {(() => {
+                        const referrer = resolveReferrerInfo(mgr.referredByCode, allManagers, mgr.referredByName);
+                        return (
+                          <>
+                            <span className="font-semibold text-[#202B27] block">
+                              {referrer.name}
+                            </span>
+                            <span className="font-mono text-[10px] text-[#1B6B50]">Code: {referrer.code}</span>
+                          </>
+                        );
+                      })()}
                     </td>
 
                     <td className="py-3 px-4 text-[#202B27] font-medium">

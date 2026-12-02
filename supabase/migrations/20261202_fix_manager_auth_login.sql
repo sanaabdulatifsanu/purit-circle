@@ -1,6 +1,10 @@
 -- Fix Manager Sign In credential matching, email confirmation, and anonymous referrer lookup
 -- Safe to re-run (idempotent)
 
+-- Ensure login_password column exists even if earlier migration was not run yet
+ALTER TABLE IF EXISTS public.circle_managers
+  ADD COLUMN IF NOT EXISTS login_password text;
+
 -- 1. Auto-confirm any unconfirmed @puritcircle.com Supabase Auth accounts
 UPDATE auth.users
 SET email_confirmed_at = COALESCE(email_confirmed_at, now())
@@ -21,6 +25,7 @@ SET login_password = '1234567'
 WHERE right(regexp_replace(COALESCE(phone, ''), '\D', '', 'g'), 10) = '7902452780';
 
 -- 3. Public RPC for anonymous Sign Up referral code resolution (bypasses RLS safely, exposes only name & code)
+--    Strict exact case-insensitive matching: 1001 always resolves to Initial System Manager, never A1001 / Sana Abdulatif
 CREATE OR REPLACE FUNCTION public.lookup_referrer_by_code(code_input text)
 RETURNS TABLE (name text, referral_code text)
 LANGUAGE plpgsql
@@ -34,6 +39,11 @@ BEGIN
     RETURN;
   END IF;
 
+  IF clean_code IN ('1001', 'root', 'admin') THEN
+    RETURN QUERY SELECT 'Initial System Manager'::text, '1001'::text;
+    RETURN;
+  END IF;
+
   RETURN QUERY
   SELECT cm.name, cm.referral_code
   FROM public.circle_managers cm
@@ -43,6 +53,25 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.lookup_referrer_by_code(text) TO anon, authenticated;
+
+-- Update any stored referred_by_name column for 1001 rows if present
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'circle_managers'
+      AND column_name = 'referred_by_name'
+  ) THEN
+    EXECUTE $q$
+      UPDATE public.circle_managers
+      SET referred_by_name = 'Initial System Manager'
+      WHERE upper(trim(COALESCE(referred_by, ''))) IN ('1001', 'ROOT', 'ADMIN')
+    $q$;
+  END IF;
+END
+$$;
 
 -- 4. RPC to verify phone/email + password against circle_managers.login_password / signup_password
 --    and repair auth.users confirmation or bcrypt hash before client retries signInWithPassword
@@ -74,19 +103,14 @@ BEGIN
     normalized_phone := digits_only;
   END IF;
 
-  -- Locate manager profile if present
-  SELECT cm.*
-  INTO matched_manager
-  FROM public.circle_managers cm
-  WHERE (
-    normalized_phone <> ''
-    AND right(regexp_replace(COALESCE(cm.phone, ''), '\D', '', 'g'), 10) = normalized_phone
-  )
-  OR (
-    raw_input LIKE '%@%'
-    AND lower(COALESCE(cm.email, '')) = lower(raw_input)
-  )
-  LIMIT 1;
+  -- Locate manager profile by normalized phone if present
+  IF normalized_phone <> '' THEN
+    SELECT cm.*
+    INTO matched_manager
+    FROM public.circle_managers cm
+    WHERE right(regexp_replace(COALESCE(cm.phone, ''), '\D', '', 'g'), 10) = normalized_phone
+    LIMIT 1;
+  END IF;
 
   -- Locate corresponding auth.users record (handling email, 10-digit, 91-prefixed, or 0-prefixed @puritcircle.com)
   SELECT u.*
@@ -104,6 +128,14 @@ BEGIN
 
   IF matched_user.id IS NULL THEN
     RETURN jsonb_build_object('matched', false);
+  END IF;
+
+  IF matched_manager.id IS NULL THEN
+    SELECT cm.*
+    INTO matched_manager
+    FROM public.circle_managers cm
+    WHERE cm.id = matched_user.id
+    LIMIT 1;
   END IF;
 
   stored_password := COALESCE(

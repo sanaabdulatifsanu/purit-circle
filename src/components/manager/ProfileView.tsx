@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, resolveReferrerInfo } from '../../context/AppContext';
 import { User, ShieldCheck, Phone, Hash, Calendar, Building2, Check, Pencil } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
 export const ProfileView: React.FC = () => {
-  const { currentManager } = useApp();
+  const { currentManager, allManagers } = useApp();
   const [isEditing, setIsEditing] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
 
@@ -71,9 +71,18 @@ export const ProfileView: React.FC = () => {
 
             <div>
               <span className="text-[#78847D] block">Referred By:</span>
-              <span className="font-semibold text-[#1B6B50]">
-                {currentManager.referredByName} ({currentManager.referredByCode || '1001'})
-              </span>
+              {(() => {
+                const referrer = resolveReferrerInfo(
+                  currentManager.referredByCode,
+                  allManagers,
+                  currentManager.referredByName
+                );
+                return (
+                  <span className="font-semibold text-[#1B6B50]">
+                    {referrer.name} ({referrer.code})
+                  </span>
+                );
+              })()}
             </div>
           </div>
         </div>

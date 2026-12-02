@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { useApp } from '../../context/AppContext';
+import {
+  useApp,
+  isInitialSystemReferralCode,
+  INITIAL_SYSTEM_REFERRER_CODE,
+  INITIAL_SYSTEM_REFERRER_NAME,
+} from '../../context/AppContext';
 import { supabase } from '../../supabaseClient';
 import { 
   Phone, 
@@ -45,7 +50,7 @@ export const AuthenticationPage: React.FC = () => {
   const [referralCode, setReferralCode] = useState('');
   const [referrerDisplayName, setReferrerDisplayName] = useState<string | null>(null);
 
-  // Dynamic Lookup for Referral Code Owner from local memory, managers list, and Supabase
+  // Dynamic Lookup for Referral Code Owner (1001 -> Initial System Manager; other codes match exact owner)
   useEffect(() => {
     const code = referralCode.trim().toUpperCase();
     if (!code) {
@@ -53,22 +58,16 @@ export const AuthenticationPage: React.FC = () => {
       return;
     }
 
-    // 1. Check in loaded managers list (e.g. Sana Abdulatif with code A1001)
+    // 1. Initial system manager code (1001 / ROOT / ADMIN) never maps to Sana Abdulatif or A1001
+    if (isInitialSystemReferralCode(code)) {
+      setReferrerDisplayName(`${INITIAL_SYSTEM_REFERRER_NAME} (${INITIAL_SYSTEM_REFERRER_CODE})`);
+      return;
+    }
+
+    // 2. Exact case-insensitive match in loaded managers list
     const localMatch = allManagers.find(m => m.referralCode?.trim().toUpperCase() === code);
     if (localMatch) {
       setReferrerDisplayName(`${localMatch.name} (${localMatch.referralCode})`);
-      return;
-    }
-
-    // 2. Initial root system referral code (1001 or ROOT)
-    if (['1001', 'ROOT', 'ADMIN'].includes(code)) {
-      setReferrerDisplayName('Initial System Referral Code (1001)');
-      return;
-    }
-
-    // 3. Fallback for A1001 if not yet in allManagers array
-    if (code === 'A1001') {
-      setReferrerDisplayName('Sana Abdulatif (A1001)');
       return;
     }
 

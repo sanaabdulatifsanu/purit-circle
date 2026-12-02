@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import {
+  useApp,
+  isInitialSystemReferralCode,
+  INITIAL_SYSTEM_REFERRER_CODE,
+  INITIAL_SYSTEM_REFERRER_NAME,
+} from '../../context/AppContext';
 import { 
   X, 
   UserCheck, 
@@ -45,9 +50,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const [showRegConfirmPassword, setShowRegConfirmPassword] = useState(false);
   const [regReferralCode, setRegReferralCode] = useState('');
 
-  // Dynamic Lookup for Referral Code Owner in Modal
-  const matchedModalReferrer = regReferralCode.trim()
-    ? allManagers.find(m => m.referralCode.trim().toUpperCase() === regReferralCode.trim().toUpperCase())
+  // Dynamic Lookup for Referral Code Owner in Modal (exact match; 1001 -> Initial System Manager)
+  const trimmedModalCode = regReferralCode.trim().toUpperCase();
+  const matchedModalReferrer = trimmedModalCode
+    ? isInitialSystemReferralCode(trimmedModalCode)
+      ? { name: `${INITIAL_SYSTEM_REFERRER_NAME} (${INITIAL_SYSTEM_REFERRER_CODE})` }
+      : allManagers.find(m => m.referralCode.trim().toUpperCase() === trimmedModalCode) || null
     : null;
 
   // Admin Access Code State (PRD Section 5: risasi123)

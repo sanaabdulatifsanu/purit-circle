@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, resolveReferrerInfo } from '../../context/AppContext';
 import { 
   Search, 
   Filter, 
@@ -264,15 +264,11 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
                     {/* Referred By */}
                     <td className="py-3.5 px-4">
                       {(() => {
-                        const upline = allManagers.find(u => 
-                          (mgr.referredByCode && u.referralCode?.trim().toUpperCase() === mgr.referredByCode.trim().toUpperCase()) ||
-                          (mgr.referredByCode === '1001' && (u.referralCode === 'A1001' || u.name?.toLowerCase().includes('sana')))
-                        );
-                        const personName = mgr.referredByName || upline?.name || (mgr.referredByCode === '1001' ? 'Sana Abdulatif' : 'Sana Abdulatif');
+                        const referrer = resolveReferrerInfo(mgr.referredByCode, allManagers, mgr.referredByName);
                         return (
                           <>
-                            <span className="font-medium text-[#202B27]">{personName}</span>
-                            <span className="text-[10px] font-mono text-[#78847D] block">({mgr.referredByCode || '1001'})</span>
+                            <span className="font-medium text-[#202B27]">{referrer.name}</span>
+                            <span className="text-[10px] font-mono text-[#78847D] block">({referrer.code})</span>
                           </>
                         );
                       })()}

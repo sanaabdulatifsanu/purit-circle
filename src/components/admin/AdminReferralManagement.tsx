@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, resolveReferrerInfo, isInitialSystemReferralCode } from '../../context/AppContext';
 import { 
   Search, 
   Filter, 
@@ -73,14 +73,13 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
     allManagers.forEach(mgr => {
       if (!mgr.referredByCode) return;
 
-      const refCode = mgr.referredByCode;
-      const uplineMgr = allManagers.find(
-        m => m.referralCode === refCode || 
-        (mgr.referredByName && m.name.toLowerCase() === mgr.referredByName.toLowerCase())
-      );
-      const refName = mgr.referredByName || uplineMgr?.name || (refCode === '1001' ? 'Initial Manager (Founder Node)' : 'System Manager');
-
-      const isFounderNode = refCode === '1001' || refName.toLowerCase().includes('founder node');
+      const resolved = resolveReferrerInfo(mgr.referredByCode, allManagers, mgr.referredByName);
+      const refCode = resolved.code;
+      const isFounderNode = isInitialSystemReferralCode(mgr.referredByCode);
+      const uplineMgr = !isFounderNode
+        ? allManagers.find(m => m.referralCode?.trim().toUpperCase() === refCode.trim().toUpperCase())
+        : undefined;
+      const refName = resolved.name;
       const referrerManagerId = !isFounderNode && uplineMgr ? uplineMgr.id : undefined;
 
       if (!groupsMap.has(refCode)) {

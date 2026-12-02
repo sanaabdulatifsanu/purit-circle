@@ -15,7 +15,7 @@ export const CURRENT_MANAGER: Manager = {
   mobile: '9876543210',
   referralCode: 'A1001',
   referredByCode: '1001',
-  referredByName: 'Initial Manager (Founder Node)',
+  referredByName: 'Initial System Manager',
   registeredDate: '2026-08-15',
   status: 'active',
   referredRestaurantsCount: 1,

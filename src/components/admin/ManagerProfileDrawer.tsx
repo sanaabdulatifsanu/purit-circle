@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, resolveReferrerInfo } from '../../context/AppContext';
 import { 
   ArrowLeft,
   Phone, 
@@ -198,10 +198,17 @@ export const ManagerProfileDrawer: React.FC<ManagerProfileDrawerProps> = ({
               <Users className="w-4 h-4 text-[#1B6B50] shrink-0 mt-0.5" />
               <div>
                 <span className="text-[11px] block">Referred By</span>
-                <span className="text-[#202B27]">
-                  <strong>{manager.referredByName || (manager.referredByCode === '1001' ? 'Sana Abdulatif' : 'Sana Abdulatif')}</strong>{' '}
-                  (<span className="font-mono text-[#1B6B50] font-semibold">{manager.referredByCode || '1001'}</span>)
-                </span>
+                {(() => {
+                  const referrer = resolveReferrerInfo(manager.referredByCode, allManagers, manager.referredByName);
+                  return (
+                    <>
+                      <strong className="text-[#202B27] block">{referrer.name}</strong>
+                      <span className="text-xs font-mono text-[#1B6B50] font-semibold block">
+                        ({referrer.code})
+                      </span>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>
