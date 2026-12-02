@@ -74,20 +74,33 @@ export const AuthenticationPage: React.FC = () => {
 
     let isMounted = true;
 
-    // 4. Check in Supabase circle_managers
-    supabase
-      .from('circle_managers')
-      .select('name, referral_code')
-      .ilike('referral_code', code)
-      .maybeSingle()
-      .then(({ data }) => {
+    // 4. Resolve referrer via public RPC first (works anonymously), falling back to direct table lookup
+    (async () => {
+      try {
+        const { data: rpcRows } = await supabase.rpc('lookup_referrer_by_code', {
+          code_input: code,
+        });
+        if (!isMounted) return;
+        if (Array.isArray(rpcRows) && rpcRows.length > 0 && rpcRows[0]?.name) {
+          setReferrerDisplayName(`${rpcRows[0].name} (${rpcRows[0].referral_code})`);
+          return;
+        }
+
+        const { data } = await supabase
+          .from('circle_managers')
+          .select('name, referral_code')
+          .ilike('referral_code', code)
+          .maybeSingle();
         if (!isMounted) return;
         if (data) {
           setReferrerDisplayName(`${data.name} (${data.referral_code})`);
         } else {
           setReferrerDisplayName(null);
         }
-      });
+      } catch {
+        if (isMounted) setReferrerDisplayName(null);
+      }
+    })();
 
     return () => {
       isMounted = false;

@@ -120,19 +120,54 @@ export const generateUniqueReferralCode = async (): Promise<string> => {
   }
 };
 
+// Normalize phone numbers consistently (+91 / 0 / spaces -> 10-digit Indian mobile when applicable)
+export const normalizePhoneNumber = (identifier: string): string => {
+  const digits = identifier.trim().replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+  return digits;
+};
+
+// Build candidate Supabase Auth emails to support legacy +91 / 0 prefixed accounts alongside normalized 10-digit ones
+export const getAuthEmailCandidates = (identifier: string): string[] => {
+  const trimmed = identifier.trim();
+  if (!trimmed) return [];
+  if (trimmed.includes('@')) {
+    return [trimmed.toLowerCase()];
+  }
+  const normalized = normalizePhoneNumber(trimmed);
+  const rawDigits = trimmed.replace(/\D/g, '');
+  const candidates = new Set<string>();
+  if (normalized) {
+    candidates.add(`${normalized}@puritcircle.com`);
+    if (normalized.length === 10) {
+      candidates.add(`91${normalized}@puritcircle.com`);
+      candidates.add(`0${normalized}@puritcircle.com`);
+    }
+  }
+  if (rawDigits && rawDigits !== normalized) {
+    candidates.add(`${rawDigits}@puritcircle.com`);
+  }
+  return Array.from(candidates);
+};
+
 // Helper to convert phone or email input into valid Supabase Auth email format
 export const formatAuthEmail = (identifier: string): string => {
   const trimmed = identifier.trim();
   if (trimmed.includes('@')) {
     return trimmed.toLowerCase();
   }
-  const cleanPhone = trimmed.replace(/\D/g, '');
+  const cleanPhone = normalizePhoneNumber(trimmed);
   return `${cleanPhone}@puritcircle.com`;
 };
 
 // Helper mapping paths to screens and vice-versa
 export const getPathForView = (role: Role, subView: string, isAuthenticated: boolean): string => {
-  if (!isAuthenticated) return '/login';
+  if (!isAuthenticated) return '/';
   if (role === 'admin') {
     switch (subView) {
       case 'overview': return '/adminoverview';
@@ -183,19 +218,17 @@ export const getViewForPath = (path: string): { role: Role; view: ManagerSubView
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Parse initial route from browser URL
+  // Parse initial route from browser URL; root (/) never auto-opens Admin dashboard
   const initialRoute = typeof window !== 'undefined' ? getViewForPath(window.location.pathname) : null;
   const initialAdminSaved = typeof window !== 'undefined' ? localStorage.getItem('purit_admin_authenticated') === 'true' : false;
+  const initialAdminActive = initialAdminSaved && initialRoute?.role === 'admin';
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    if (initialAdminSaved) return true;
-    if (initialRoute?.role === 'admin' && initialAdminSaved) return true;
-    return false;
+    return initialAdminActive;
   });
   const [role, setRole] = useState<Role>(() => {
-    if (initialAdminSaved) return 'admin';
-    if (initialRoute?.role === 'admin') return 'admin';
-    return initialRoute?.role || 'manager';
+    if (initialAdminActive) return 'admin';
+    return 'manager';
   });
   const [managerSubView, setManagerSubView] = useState<ManagerSubView>(() => {
     if (initialRoute?.role === 'manager') return initialRoute.view as ManagerSubView;
@@ -1171,14 +1204,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Load complete manager profile and related data
   const loadManagerProfile = async (userId: string, authUser?: any) => {
     try {
-      // Never treat Admin System account as a manager!
-      if (
+      const isAdminLocal =
+        typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true';
+      const isAdminUser =
         authUser?.email === 'admin_sys_circle@puritcircle.com' ||
-        authUser?.user_metadata?.name === 'Admin System' ||
-        localStorage.getItem('purit_admin_authenticated') === 'true'
-      ) {
-        setRole('admin');
-        setIsAuthenticated(true);
+        authUser?.user_metadata?.name === 'Admin System';
+
+      // Never treat Admin System account as a manager, and never auto-open Admin unless authenticated as Admin
+      if (isAdminUser || isAdminLocal) {
+        if (isAdminLocal) {
+          setRole('admin');
+          setIsAuthenticated(true);
+        }
         return;
       }
 
@@ -1193,8 +1230,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       if (profile?.name === 'Admin System' || profile?.phone === 'admin_sys_circle') {
-        setRole('admin');
-        setIsAuthenticated(true);
+        if (isAdminLocal) {
+          setRole('admin');
+          setIsAuthenticated(true);
+        }
         return;
       }
 
@@ -1283,10 +1322,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const isAdminLocal =
         typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true';
 
-      // 1. Ensure authenticated session (and Admin session when in Admin mode) so RLS & RPC succeed
+      // 1. Check current session; ONLY sign in as Admin System when explicitly in Admin mode
       const { data: currentSession } = await supabase.auth.getSession();
       let activeSession = currentSession?.session;
-      if (!activeSession || (isAdminLocal && activeSession.user?.email !== 'admin_sys_circle@puritcircle.com')) {
+      if (isAdminLocal && activeSession?.user?.email !== 'admin_sys_circle@puritcircle.com') {
         const { data: adminAuth } = await supabase.auth.signInWithPassword({
           email: 'admin_sys_circle@puritcircle.com',
           password: 'password123',
@@ -1296,7 +1335,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
-      const isAdminSession = activeSession?.user?.email === 'admin_sys_circle@puritcircle.com';
+      if (!activeSession && !isAdminLocal) {
+        return;
+      }
+
+      const isAdminSession = isAdminLocal && activeSession?.user?.email === 'admin_sys_circle@puritcircle.com';
 
       const [mgrRes, rpcPassRes] = await Promise.all([
         supabase
@@ -1477,8 +1520,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (typeof window === 'undefined') return;
 
     const handlePopState = () => {
+      const isAdminLocal = localStorage.getItem('purit_admin_authenticated') === 'true';
       const match = getViewForPath(window.location.pathname);
       if (match) {
+        if (match.role === 'admin' && !isAdminLocal) {
+          setRole('manager');
+          setIsAuthenticated(false);
+          return;
+        }
         setRole(match.role);
         if (match.role === 'admin') {
           setAdminSubView(match.view as AdminSubView);
@@ -1494,39 +1543,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Auth session initialization and change listener
   useEffect(() => {
-    fetchAllCircleManagers().then(() => {
-      fetchAllRestaurants();
-    });
+    const isAdminUser = (u: any) =>
+      u?.email === 'admin_sys_circle@puritcircle.com' || u?.user_metadata?.name === 'Admin System';
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    const currentRoute = typeof window !== 'undefined' ? getViewForPath(window.location.pathname) : null;
+    const isAdminSavedOnMount =
+      typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true';
+    const allowInitialAdmin = isAdminSavedOnMount && currentRoute?.role === 'admin';
+
+    // Never auto-open Admin dashboard on root URL (/) even if stale flags remain in storage
+    if (!allowInitialAdmin && typeof window !== 'undefined' && currentRoute?.role !== 'admin' && isAdminSavedOnMount) {
+      localStorage.removeItem('purit_admin_authenticated');
+    }
+
+    if (allowInitialAdmin) {
+      fetchAllCircleManagers().then(() => {
+        fetchAllRestaurants();
+      });
+    }
+
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      const isAdminLocal = localStorage.getItem('purit_admin_authenticated') === 'true';
+
       if (session?.user) {
-        if (
-          session.user.email === 'admin_sys_circle@puritcircle.com' ||
-          session.user.user_metadata?.name === 'Admin System' ||
-          localStorage.getItem('purit_admin_authenticated') === 'true'
-        ) {
+        if (isAdminUser(session.user)) {
+          if (isAdminLocal && allowInitialAdmin) {
+            setRole('admin');
+            setIsAuthenticated(true);
+          } else {
+            // Clear stale Admin System auth session so / always opens Manager Sign In / Sign Up
+            try {
+              await supabase.auth.signOut();
+            } catch (e) {
+              console.warn('Stale admin session signOut note:', e);
+            }
+            setRole('manager');
+            setIsAuthenticated(false);
+          }
+          return;
+        }
+
+        if (isAdminLocal && allowInitialAdmin) {
           setRole('admin');
           setIsAuthenticated(true);
-        } else {
-          loadManagerProfile(session.user.id, session.user);
+          return;
         }
+
+        await loadManagerProfile(session.user.id, session.user);
+        fetchAllCircleManagers().then(() => {
+          fetchAllRestaurants();
+        });
+      } else if (allowInitialAdmin) {
+        setRole('admin');
+        setIsAuthenticated(true);
+      } else {
+        setRole('manager');
+        setIsAuthenticated(false);
       }
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const isAdminLocal = localStorage.getItem('purit_admin_authenticated') === 'true';
       if (session?.user) {
-        if (
-          session.user.email === 'admin_sys_circle@puritcircle.com' ||
-          session.user.user_metadata?.name === 'Admin System' ||
-          localStorage.getItem('purit_admin_authenticated') === 'true'
-        ) {
+        if (isAdminUser(session.user)) {
+          if (isAdminLocal) {
+            setRole('admin');
+            setIsAuthenticated(true);
+          } else {
+            setRole('manager');
+            setIsAuthenticated(false);
+          }
+        } else if (isAdminLocal) {
           setRole('admin');
           setIsAuthenticated(true);
         } else {
           loadManagerProfile(session.user.id, session.user);
         }
-      } else if (localStorage.getItem('purit_admin_authenticated') !== 'true') {
+      } else if (!isAdminLocal) {
         setIsAuthenticated(false);
+        setRole('manager');
       }
     });
 
@@ -1997,36 +2092,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     password?: string;
   }): Promise<{ success: boolean; message: string }> => {
     try {
-      const cleanPhone = data.mobile.replace(/\D/g, '');
+      const cleanPhone = normalizePhoneNumber(data.mobile);
       const enteredReferral = data.referralCode.trim().toUpperCase();
 
-      // Check referral code: valid in circle_managers or initial 1001/A1001/ADMIN
+      if (!cleanPhone || cleanPhone.length < 10) {
+        return {
+          success: false,
+          message: 'Please enter a valid 10-digit mobile number.'
+        };
+      }
+
+      // Check referral code: valid in circle_managers (via RLS or public RPC) or initial 1001/A1001/ADMIN
       const isInitialCode = ['1001', 'A1001', 'ADMIN', 'ROOT'].includes(enteredReferral);
       let validReferrerCode = enteredReferral;
 
       if (!isInitialCode) {
-        const { data: refCheck, error: refErr } = await supabase
-          .from('circle_managers')
-          .select('name, referral_code')
-          .eq('referral_code', enteredReferral)
-          .maybeSingle();
+        let resolvedRefCode: string | null = null;
 
-        if (refErr || !refCheck) {
-          const localMatch = allManagers.find(m => m.referralCode.toUpperCase() === enteredReferral);
-          if (!localMatch) {
-            return {
-              success: false,
-              message: 'Invalid referral code. A valid existing manager referral code (or initial code 1001) is required.'
-            };
-          }
-          validReferrerCode = localMatch.referralCode;
-        } else {
-          validReferrerCode = refCheck.referral_code;
+        const { data: rpcRef } = await supabase.rpc('lookup_referrer_by_code', {
+          code_input: enteredReferral,
+        });
+        if (Array.isArray(rpcRef) && rpcRef.length > 0 && rpcRef[0]?.referral_code) {
+          resolvedRefCode = rpcRef[0].referral_code;
         }
+
+        if (!resolvedRefCode) {
+          const { data: refCheck } = await supabase
+            .from('circle_managers')
+            .select('name, referral_code')
+            .ilike('referral_code', enteredReferral)
+            .maybeSingle();
+          if (refCheck?.referral_code) {
+            resolvedRefCode = refCheck.referral_code;
+          }
+        }
+
+        if (!resolvedRefCode) {
+          const localMatch = allManagers.find(m => m.referralCode.toUpperCase() === enteredReferral);
+          if (localMatch) {
+            resolvedRefCode = localMatch.referralCode;
+          }
+        }
+
+        if (!resolvedRefCode) {
+          return {
+            success: false,
+            message: 'Invalid referral code. A valid existing manager referral code (or initial code 1001) is required.'
+          };
+        }
+        validReferrerCode = resolvedRefCode;
       }
 
-      const email = formatAuthEmail(data.mobile);
-      const password = data.password || 'password123';
+      const email = formatAuthEmail(cleanPhone);
+      const password = (data.password || 'password123').trim();
       const newReferralCode = await generateUniqueReferralCode();
 
       // 1. Supabase Auth signup
@@ -2180,32 +2298,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, message: 'Please enter your password.' };
       }
 
-      const email = formatAuthEmail(rawInput);
+      const emailCandidates = getAuthEmailCandidates(rawInput);
+      let authData: any = null;
+      let lastAuthError: any = null;
 
-      // Authenticate with Supabase Auth
-      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-        email,
-        password: rawPass,
-      });
+      // Try Supabase Auth across normalized 10-digit & legacy (+91 / 0) email formats
+      for (const candidateEmail of emailCandidates) {
+        const res = await supabase.auth.signInWithPassword({
+          email: candidateEmail,
+          password: rawPass,
+        });
+        if (!res.error && res.data?.user) {
+          authData = res.data;
+          lastAuthError = null;
+          break;
+        }
+        lastAuthError = res.error;
+      }
 
-      if (authError) {
+      // Fallback: repair unconfirmed email or stale auth hash when matching stored manager credentials
+      if (!authData?.user) {
+        const { data: syncRes, error: syncErr } = await supabase.rpc('sync_manager_auth_if_matched', {
+          login_phone: rawInput,
+          login_password_input: rawPass,
+        });
+        if (!syncErr && syncRes?.matched && syncRes?.email) {
+          const retryRes = await supabase.auth.signInWithPassword({
+            email: syncRes.email,
+            password: rawPass,
+          });
+          if (!retryRes.error && retryRes.data?.user) {
+            authData = retryRes.data;
+            lastAuthError = null;
+          } else {
+            lastAuthError = retryRes.error;
+          }
+        }
+      }
+
+      if (lastAuthError || !authData?.user) {
         return {
           success: false,
-          message: authError.message || 'Invalid login credentials. Please check your details.'
+          message: lastAuthError?.message || 'Invalid login credentials. Please check your phone number and password.'
         };
       }
 
-      if (!authData.user) {
-        return {
-          success: false,
-          message: 'Unable to retrieve user session.'
-        };
-      }
+      const normalizedPhone = normalizePhoneNumber(rawInput);
 
       // Save login password locally when manager logs in & sync to circle_managers
       try {
         localStorage.setItem(`purit_manager_password_${authData.user.id}`, rawPass);
-        localStorage.setItem(`purit_manager_password_${rawInput.replace(/\D/g, '')}`, rawPass);
+        if (normalizedPhone) {
+          localStorage.setItem(`purit_manager_password_${normalizedPhone}`, rawPass);
+        }
       } catch (e) {
         console.warn('Could not cache login password:', e);
       }
@@ -2268,16 +2413,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = async () => {
     localStorage.removeItem('purit_admin_authenticated');
+    if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.clear();
+      } catch (e) {
+        console.warn('sessionStorage clear note:', e);
+      }
+    }
     try {
       await supabase.auth.signOut();
     } catch (e) {
       console.warn('Supabase signOut error:', e);
     }
+    setCurrentManager(EMPTY_MANAGER);
     setIsAuthenticated(false);
     setRole('manager');
+    setManagerSubView('overview');
+    setAdminSubView('overview');
     setClaimsViewMode('table');
     if (typeof window !== 'undefined') {
-      window.history.pushState(null, '', '/');
+      window.history.replaceState(null, '', '/');
     }
   };
 
