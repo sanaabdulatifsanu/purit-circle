@@ -26,16 +26,22 @@ const resolveSupabaseUrl = (rawUrl: unknown): string => {
   return DEFAULT_SUPABASE_URL;
 };
 
-const resolveSupabaseAnonKey = (rawKey: unknown): string => {
-  const cleaned = sanitizeEnvValue(rawKey);
-  if (!cleaned || /\s/.test(cleaned)) {
-    return DEFAULT_SUPABASE_ANON_KEY;
+const resolveSupabaseConfig = (): { url: string; anonKey: string } => {
+  const cleanedKey = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
+  if (cleanedKey !== DEFAULT_SUPABASE_ANON_KEY) {
+    return {
+      url: DEFAULT_SUPABASE_URL,
+      anonKey: DEFAULT_SUPABASE_ANON_KEY,
+    };
   }
-  return cleaned;
+
+  return {
+    url: resolveSupabaseUrl(import.meta.env.VITE_SUPABASE_URL),
+    anonKey: cleanedKey,
+  };
 };
 
-const supabaseUrl = resolveSupabaseUrl(import.meta.env.VITE_SUPABASE_URL);
-const supabaseAnonKey = resolveSupabaseAnonKey(import.meta.env.VITE_SUPABASE_ANON_KEY);
+const { url: supabaseUrl, anonKey: supabaseAnonKey } = resolveSupabaseConfig();
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
