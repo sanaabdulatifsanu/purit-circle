@@ -43,17 +43,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
   return (
     <>
-      {/* Mobile Backdrop */}
+      {/* Tablet Backdrop */}
       {isOpen && (
         <div 
           onClick={onClose}
-          className="fixed inset-0 bg-[#202B27]/50 backdrop-blur-xs z-40 lg:hidden"
+          className="fixed inset-0 bg-[#202B27]/50 backdrop-blur-xs z-40 hidden md:block lg:hidden"
         />
       )}
 
-      {/* Main Sidebar */}
+      {/* Main Sidebar (Tablet Drawer & Desktop Sidebar; Mobile Phone uses MobileBottomNav) */}
       <aside className={`
-        fixed top-0 bottom-0 left-0 z-50 w-64 bg-[#123C32] text-white flex flex-col transition-transform duration-300 ease-in-out
+        hidden md:flex fixed top-0 bottom-0 left-0 z-50 w-64 bg-[#123C32] text-white flex-col transition-transform duration-300 ease-in-out
         ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
       `}>
         {/* Brand Header */}

@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { 
-  Bell, 
-  Menu, 
+import {
+  Bell,
+  Menu,
   Copy,
   Check,
   Phone
@@ -14,16 +14,16 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
-  const { 
-    role, 
-    currentManager, 
-    notifications, 
+  const {
+    role,
+    currentManager,
+    notifications,
     markNotificationRead,
     managerSubView,
     adminSubView,
     setManagerSubView,
     setAdminSubView,
-    setClaimsViewMode 
+    setClaimsViewMode
   } = useApp();
 
   const isRestaurantScreen = role === 'manager' && managerSubView === 'restaurants';
@@ -78,7 +78,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
     <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
       {/* Notification Symbol with Dropdown */}
       <div className="relative">
-        <button 
+        <button
           onClick={() => setShowNotifDropdown(!showNotifDropdown)}
           className="relative p-2 text-[#78847D] hover:text-[#123C32] bg-[#FFFFFF] hover:bg-[#FFFFFF]/80 rounded-xl transition-colors border border-[#E2E9E3] shadow-2xs hover:border-[#1B6B50]"
           aria-label="View notifications"
@@ -98,7 +98,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
               <h4 className="font-semibold text-sm text-[#123C32] flex items-center gap-1.5">
                 <Bell className="w-4 h-4 text-[#D5AE62]" /> Notifications ({unreadCount} unread)
               </h4>
-              <button 
+              <button
                 onClick={() => roleNotifs.forEach(n => markNotificationRead(n.id))}
                 className="text-xs text-[#1B6B50] hover:underline font-medium"
               >
@@ -111,7 +111,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
                 <p className="text-xs text-[#78847D] text-center py-6">No new notifications</p>
               ) : (
                 roleNotifs.map(notif => (
-                  <div 
+                  <div
                     key={notif.id}
                     onClick={() => markNotificationRead(notif.id)}
                     className={`p-2.5 rounded-xl transition-colors cursor-pointer text-left ${notif.isRead ? 'opacity-70 hover:bg-[#F7F5EF]' : 'bg-[#F7F5EF]/60 hover:bg-[#F7F5EF]'}`}
@@ -129,7 +129,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
             </div>
 
             <div className="pt-2 mt-2 border-t border-[#E2E9E3] text-center">
-              <button 
+              <button
                 onClick={() => {
                   setShowNotifDropdown(false);
                   if (role === 'manager') setManagerSubView('profile');
@@ -146,7 +146,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
 
       {/* On My Restaurants screen: show ONLY Purity contact number. On all other screens: show Code */}
       {isRestaurantScreen ? (
-        <a 
+        <a
           href="tel:9633231212"
           className="flex items-center gap-1.5 sm:gap-2 bg-[#FFFFFF] hover:bg-[#123C32]/5 border border-[#E2E9E3] hover:border-[#1B6B50] px-2.5 sm:px-3 py-1.5 rounded-xl transition-all shadow-2xs shrink-0 group text-[#123C32]"
           title="Call Purity Support: 9633231212"
@@ -161,7 +161,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         </a>
       ) : role === 'manager' ? (
         /* Code number badge - on manager screens (except My Restaurants where Purity support phone is displayed) */
-        <div 
+        <div
           onClick={handleCopyCode}
           className="cursor-pointer group flex items-center gap-1.5 sm:gap-2 bg-[#FFFFFF] hover:bg-[#D5AE62]/10 border border-[#E2E9E3] hover:border-[#D5AE62] px-2.5 sm:px-3.5 py-1.5 rounded-xl transition-all shadow-2xs shrink-0"
           title="Click to copy your code"
@@ -192,9 +192,9 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
       <div className="flex items-center justify-between gap-3 sm:gap-4 max-w-7xl mx-auto w-full">
         {/* Left: Mobile/Tablet Hamburger & Screen Heading */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <button 
-            onClick={onToggleSidebar} 
-            className="lg:hidden p-2 text-[#78847D] hover:text-[#123C32] bg-[#FFFFFF] border border-[#E2E9E3] rounded-lg hover:bg-[#F7F5EF] transition-colors shadow-2xs shrink-0 cursor-pointer"
+          <button
+            onClick={onToggleSidebar}
+            className="hidden md:inline-flex lg:hidden p-2 text-[#78847D] hover:text-[#123C32] bg-[#FFFFFF] border border-[#E2E9E3] rounded-lg hover:bg-[#F7F5EF] transition-colors shadow-2xs shrink-0 cursor-pointer"
             aria-label="Open menu"
           >
             <Menu className="w-5 h-5" />

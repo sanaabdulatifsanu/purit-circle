@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { AuthModal } from './components/auth/AuthModal';
 import { AuthenticationPage } from './components/auth/AuthenticationPage';
 import { Menu, Bell, Settings, Gift, ChevronRight } from 'lucide-react';
@@ -26,10 +27,10 @@ import { AdminSettings } from './components/admin/AdminSettings';
 import { AdminSalesAnalytics } from './components/admin/AdminSalesAnalytics';
 
 const MainLayout: React.FC = () => {
-  const { 
-    isAuthenticated, 
-    role, 
-    managerSubView, 
+  const {
+    isAuthenticated,
+    role,
+    managerSubView,
     adminSubView,
     rewardClaims,
     claimsViewMode,
@@ -58,25 +59,25 @@ const MainLayout: React.FC = () => {
 
   const compactHeader = isSettingsView
     ? {
-        title: 'System Settings',
-        icon: <Settings className="hidden sm:block w-5 h-5 text-[#1B6B50] shrink-0" />,
-      }
+      title: 'System Settings',
+      icon: <Settings className="hidden sm:block w-5 h-5 text-[#1B6B50] shrink-0" />,
+    }
     : isRewardsClaimsView
       ? {
-          title: 'Reward Claims',
-          icon: <Gift className="hidden sm:block w-5 h-5 text-[#1B6B50] shrink-0" />,
-        }
+        title: 'Reward Claims',
+        icon: <Gift className="hidden sm:block w-5 h-5 text-[#1B6B50] shrink-0" />,
+      }
       : {
-          title: role === 'admin' ? 'Admin Notifications & Verifications' : 'Activity & System Notifications',
-          icon: <Bell className="hidden sm:block w-5 h-5 text-[#1B6B50] shrink-0" />,
-        };
+        title: role === 'admin' ? 'Admin Notifications & Verifications' : 'Activity & System Notifications',
+        icon: <Bell className="hidden sm:block w-5 h-5 text-[#1B6B50] shrink-0" />,
+      };
 
   return (
     <div className="min-h-screen bg-[#F7F5EF] flex overflow-x-hidden max-w-full">
       {/* Sidebar Navigation */}
-      <Sidebar 
-        isOpen={sidebarOpen} 
-        onClose={() => setSidebarOpen(false)} 
+      <Sidebar
+        isOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
       />
 
       {/* Main Content Area */}
@@ -84,7 +85,7 @@ const MainLayout: React.FC = () => {
         {/* Top Header - Rendered strictly for Managers; Omitted completely for Admin (who have dedicated internal header cards) */}
         {role === 'manager' ? (
           !isNotificationsView && (
-            <Header 
+            <Header
               onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
               onOpenAuth={() => setAuthModalOpen(true)}
             />
@@ -95,9 +96,9 @@ const MainLayout: React.FC = () => {
             (isRewardsClaimsView && claimsViewMode === 'pending-view') ? null : (
               <div className="lg:hidden px-4 sm:px-6 pt-4 pb-0 flex items-center justify-between gap-2 sm:gap-3">
                 <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                  <button 
-                    onClick={() => setSidebarOpen(true)} 
-                    className="p-2 text-[#78847D] hover:text-[#123C32] rounded-lg bg-[#FFFFFF] border border-[#E2E9E3] shadow-xs shrink-0"
+                  <button
+                    onClick={() => setSidebarOpen(true)}
+                    className="hidden md:inline-flex p-2 text-[#78847D] hover:text-[#123C32] rounded-lg bg-[#FFFFFF] border border-[#E2E9E3] shadow-xs shrink-0"
                     aria-label="Toggle navigation menu"
                   >
                     <Menu className="w-5 h-5" />
@@ -132,7 +133,7 @@ const MainLayout: React.FC = () => {
         )}
 
         {/* Dynamic Page Content */}
-        <main className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full min-w-0 mx-auto overflow-x-hidden">
+        <main className="flex-1 p-3 pb-24 sm:p-6 sm:pb-24 md:pb-6 lg:p-8 max-w-7xl w-full min-w-0 mx-auto overflow-x-hidden">
           {role === 'manager' ? (
             <>
               {managerSubView === 'overview' && <ManagerOverview />}
@@ -168,13 +169,16 @@ const MainLayout: React.FC = () => {
         </main>
       </div>
 
+      {/* Mobile Phone Bottom Navigation Bar */}
+      <MobileBottomNav />
+
       {/* Global Manager Add Restaurant Modal */}
       {role === 'manager' && <AddRestaurantModal />}
 
       {/* Auth & Admin Gateway Modal */}
-      <AuthModal 
-        isOpen={authModalOpen} 
-        onClose={() => setAuthModalOpen(false)} 
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
       />
     </div>
   );

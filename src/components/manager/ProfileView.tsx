@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useApp, resolveReferrerInfo } from '../../context/AppContext';
-import { User, ShieldCheck, Phone, Hash, Calendar, Building2, Check, Pencil } from 'lucide-react';
+import { User, ShieldCheck, Phone, Hash, Calendar, Building2, Check, Pencil, LogOut } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
 export const ProfileView: React.FC = () => {
-  const { currentManager, allManagers } = useApp();
+  const { currentManager, allManagers, logout } = useApp();
   const [isEditing, setIsEditing] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
 
@@ -196,6 +196,22 @@ export const ProfileView: React.FC = () => {
           </form>
         </div>
 
+      </div>
+
+      {/* Mobile Sign Out Action */}
+      <div className="md:hidden purity-card p-4 flex items-center justify-between gap-3">
+        <div>
+          <span className="text-xs font-bold text-[#123C32] block">Account Session</span>
+          <span className="text-[11px] text-[#78847D]">Switch account or exit Purit Circle</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => logout()}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/30 hover:bg-[#D9534F]/15 transition-colors shrink-0"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>Sign Out</span>
+        </button>
       </div>
     </div>
   );

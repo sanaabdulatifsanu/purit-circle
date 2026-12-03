@@ -14,7 +14,8 @@ import {
   Search,
   RefreshCw,
   Plus,
-  Save
+  Save,
+  LogOut
 } from 'lucide-react';
 import { ProductCommission } from '../../types';
 
@@ -35,7 +36,8 @@ export const AdminSettings: React.FC = () => {
     erpProducts,
     refreshProductCommissions,
     saveProductCommission,
-    addCustomProductCommission
+    addCustomProductCommission,
+    logout
   } = useApp();
 
   // 1. Admin Access Passcode
@@ -263,7 +265,7 @@ export const AdminSettings: React.FC = () => {
       {productToast && (
         <div
           role="status"
-          className="fixed bottom-4 right-4 left-4 sm:left-auto sm:max-w-md z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#123C32] text-white shadow-xl border border-[#D5AE62]/60 text-xs font-semibold"
+          className="fixed bottom-20 md:bottom-4 right-4 left-4 sm:left-auto sm:max-w-md z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#123C32] text-white shadow-xl border border-[#D5AE62]/60 text-xs font-semibold"
         >
           <span className="w-6 h-6 rounded-full bg-[#21865A] flex items-center justify-center shrink-0">
             <Check className="w-3.5 h-3.5 text-white" />
@@ -1031,6 +1033,21 @@ export const AdminSettings: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Mobile Sign Out Action */}
+      <div className="md:hidden purity-card p-4 flex items-center justify-between gap-3">
+        <div>
+          <span className="text-xs font-bold text-[#123C32] block">Admin Session</span>
+          <span className="text-[11px] text-[#78847D]">Sign out to the login portal</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => logout()}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/30 hover:bg-[#D9534F]/15 transition-colors shrink-0"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>Sign Out</span>
+        </button>
+      </div>
     </div>
   );
 };

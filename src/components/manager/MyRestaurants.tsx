@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { 
-  PlusCircle, 
+import {
+  PlusCircle,
   Plus,
-  Search, 
-  Filter, 
-  MapPin, 
-  Phone, 
-  Mail, 
-  MoreVertical, 
-  FileText, 
+  Search,
+  Filter,
+  MapPin,
+  Phone,
+  Mail,
+  MoreVertical,
+  FileText,
   X,
   TrendingUp,
   AlertCircle,
@@ -24,12 +24,12 @@ import { Badge } from '../common/Badge';
 import { RestaurantReferral } from '../../types';
 
 export const MyRestaurants: React.FC = () => {
-  const { 
-    currentManager, 
-    restaurants, 
+  const {
+    currentManager,
+    restaurants,
     salesTransactions,
     defaultCommissionRate,
-    setIsAddRestaurantModalOpen 
+    setIsAddRestaurantModalOpen
   } = useApp();
 
   // Scoped strictly to current manager
@@ -37,14 +37,14 @@ export const MyRestaurants: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'pending' | 'rejected'>('all');
-  
+
   // Modals
   const [selectedRestaurant, setSelectedRestaurant] = useState<RestaurantReferral | null>(null);
 
   const filteredRestaurants = myRestaurants.filter(r => {
     const matchesSearch = r.restaurantName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          r.city.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          (r.mappedPurityId && r.mappedPurityId.toLowerCase().includes(searchQuery.toLowerCase()));
+      r.city.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (r.mappedPurityId && r.mappedPurityId.toLowerCase().includes(searchQuery.toLowerCase()));
     const matchesStatus = statusFilter === 'all' || r.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
@@ -68,18 +68,20 @@ export const MyRestaurants: React.FC = () => {
   const fallbackCommissionRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
   const productSummary = React.useMemo(() => {
     if (!selectedRestaurant) return [];
-    
-    const summaryMap: { [name: string]: {
-      productId: string;
-      productName: string;
-      category: string;
-      totalUnits: number;
-      unitPrice: number;
-      totalAmount: number;
-      commissionPercent: number;
-      rewardEarned: number;
-      lastDate: string;
-    }} = {};
+
+    const summaryMap: {
+      [name: string]: {
+        productId: string;
+        productName: string;
+        category: string;
+        totalUnits: number;
+        unitPrice: number;
+        totalAmount: number;
+        commissionPercent: number;
+        rewardEarned: number;
+        lastDate: string;
+      }
+    } = {};
 
     restaurantSales.forEach(tx => {
       tx.items.forEach(item => {
@@ -132,11 +134,11 @@ export const MyRestaurants: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      
+
       {/* Stationary Floating Action Button (Stationary Bottom-Right Corner with Only Plus Icon) */}
-      <button 
+      <button
         onClick={() => setIsAddRestaurantModalOpen(true)}
-        className="fixed bottom-6 right-6 z-40 w-14 h-14 rounded-full bg-[#123C32] text-white shadow-2xl flex items-center justify-center hover:bg-[#1B6B50] active:scale-90 transition-all border-2 border-[#D5AE62] ring-4 ring-[#F7F5EF] focus:outline-none"
+        className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-40 w-14 h-14 rounded-full bg-[#123C32] text-white shadow-2xl flex items-center justify-center hover:bg-[#1B6B50] active:scale-90 transition-all border-2 border-[#D5AE62] ring-4 ring-[#F7F5EF] focus:outline-none"
         aria-label="Add Restaurant"
         title="Add Restaurant"
       >
@@ -145,14 +147,14 @@ export const MyRestaurants: React.FC = () => {
 
       {/* Unified Restaurants Table & Search Box Model */}
       <div className="purity-card overflow-hidden">
-        
+
         {/* Integrated Filter and Search Toolbar */}
         <div className="p-3 sm:p-4 border-b border-[#E2E9E3] bg-[#FFFFFF] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          
+
           {/* Search */}
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-[#78847D] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input 
+            <input
               type="text"
               placeholder="Search by restaurant name or city..."
               value={searchQuery}
@@ -164,7 +166,7 @@ export const MyRestaurants: React.FC = () => {
           {/* Status Filter */}
           <div className="flex items-center gap-2 shrink-0">
             <Filter className="w-3.5 h-3.5 text-[#78847D]" />
-            <select 
+            <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as any)}
               className="text-xs bg-[#FFFFFF] border border-[#E2E9E3] rounded-lg px-3 py-2 focus:outline-none focus:border-[#123C32] text-[#202B27]"
@@ -291,65 +293,65 @@ export const MyRestaurants: React.FC = () => {
                     const displaySales = rest.totalSales > 0 ? rest.totalSales : rest.monthlySales;
 
                     return (
-                    <tr 
-                      key={rest.id} 
-                      className="hover:bg-[#F7F5EF] transition-colors cursor-pointer"
-                      onClick={() => setSelectedRestaurant(rest)}
-                    >
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-[#123C32]">{rest.restaurantName}</div>
-                        <div className="text-[11px] text-[#78847D] flex items-center gap-1 mt-0.5">
-                          <MapPin className="w-3 h-3 text-[#1B6B50]" /> {rest.address || rest.city}
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <span className="font-medium text-[#202B27]">{rest.category}</span>
-                        <span className="text-[#78847D] block text-[11px]">{rest.city}, {rest.state}</span>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <Badge status={rest.status} size="sm" />
-                        {rest.status === 'rejected' && rest.rejectionReason && (
-                          <span className="text-[10px] text-[#D9534F] block mt-0.5 truncate max-w-xs" title={rest.rejectionReason}>
-                            {rest.rejectionReason}
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4 text-right">
-                        {rest.status === 'active' ? (
-                          <div>
-                            <span className="font-bold text-[#123C32]">{orderCount} orders</span>
-                            <span className="text-[11px] text-[#78847D] block">{unitCount} items sold</span>
+                      <tr
+                        key={rest.id}
+                        className="hover:bg-[#F7F5EF] transition-colors cursor-pointer"
+                        onClick={() => setSelectedRestaurant(rest)}
+                      >
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-[#123C32]">{rest.restaurantName}</div>
+                          <div className="text-[11px] text-[#78847D] flex items-center gap-1 mt-0.5">
+                            <MapPin className="w-3 h-3 text-[#1B6B50]" /> {rest.address || rest.city}
                           </div>
-                        ) : (
-                          <span className="text-[11px] text-[#78847D]">—</span>
-                        )}
-                      </td>
+                        </td>
 
-                      <td className="py-3 px-4 text-right font-bold text-[#123C32]">
-                        ₹{displaySales.toLocaleString('en-IN')}
-                      </td>
+                        <td className="py-3 px-4">
+                          <span className="font-medium text-[#202B27]">{rest.category}</span>
+                          <span className="text-[#78847D] block text-[11px]">{rest.city}, {rest.state}</span>
+                        </td>
 
-                      <td className="py-3 px-4 text-right font-bold text-[#21865A]">
-                        ₹{rest.totalRewardsGenerated.toLocaleString('en-IN')}
-                      </td>
+                        <td className="py-3 px-4">
+                          <Badge status={rest.status} size="sm" />
+                          {rest.status === 'rejected' && rest.rejectionReason && (
+                            <span className="text-[10px] text-[#D9534F] block mt-0.5 truncate max-w-xs" title={rest.rejectionReason}>
+                              {rest.rejectionReason}
+                            </span>
+                          )}
+                        </td>
 
-                      <td className="py-3 px-4 text-center">
-                        <button 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedRestaurant(rest);
-                          }}
-                          className="p-1.5 rounded-lg text-[#78847D] hover:text-[#123C32] hover:bg-[#123C32]/10 transition-colors"
-                          title="View Restaurant Details"
-                          aria-label="Actions"
-                        >
-                          <MoreVertical className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
+                        <td className="py-3 px-4 text-right">
+                          {rest.status === 'active' ? (
+                            <div>
+                              <span className="font-bold text-[#123C32]">{orderCount} orders</span>
+                              <span className="text-[11px] text-[#78847D] block">{unitCount} items sold</span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-[#78847D]">—</span>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-4 text-right font-bold text-[#123C32]">
+                          ₹{displaySales.toLocaleString('en-IN')}
+                        </td>
+
+                        <td className="py-3 px-4 text-right font-bold text-[#21865A]">
+                          ₹{rest.totalRewardsGenerated.toLocaleString('en-IN')}
+                        </td>
+
+                        <td className="py-3 px-4 text-center">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedRestaurant(rest);
+                            }}
+                            className="p-1.5 rounded-lg text-[#78847D] hover:text-[#123C32] hover:bg-[#123C32]/10 transition-colors"
+                            title="View Restaurant Details"
+                            aria-label="Actions"
+                          >
+                            <MoreVertical className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
                     );
                   })}
                 </tbody>
@@ -363,14 +365,14 @@ export const MyRestaurants: React.FC = () => {
       {selectedRestaurant && (
         <div className="fixed inset-0 z-50 bg-[#202B27]/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
           <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl max-w-3xl w-full max-h-[92vh] sm:max-h-[88vh] flex flex-col shadow-elevated relative overflow-hidden">
-            
+
             {/* Header */}
             <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-b border-[#E2E9E3] flex items-center justify-between bg-white shrink-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base sm:text-lg font-bold text-[#123C32]">{selectedRestaurant.restaurantName}</h2>
                 <Badge status={selectedRestaurant.status} size="sm" />
               </div>
-              <button 
+              <button
                 onClick={() => setSelectedRestaurant(null)}
                 className="p-1.5 text-[#78847D] hover:text-[#123C32] rounded-lg hover:bg-[#F7F5EF] transition-colors shrink-0 cursor-pointer"
                 aria-label="Close"
@@ -381,7 +383,7 @@ export const MyRestaurants: React.FC = () => {
 
             {/* Scrollable Content */}
             <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain flex-1 space-y-4 text-xs">
-              
+
               {/* Financial Metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
                 <div className="bg-[#F7F5EF] p-3 rounded-xl border border-[#E2E9E3] text-center">
@@ -412,7 +414,7 @@ export const MyRestaurants: React.FC = () => {
 
               {/* Core 3 Product Highlights: Hand Wash, Foam Wash, HRT Roll in Same Horizontal Line */}
               <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                
+
                 {/* 1. Hand Wash */}
                 <div className="purity-card p-2 sm:p-3.5 bg-gradient-to-br from-[#FFFFFF] to-[#F7F5EF] border-2 border-[#1B6B50]/30 hover:border-[#1B6B50] transition-all shadow-xs flex flex-col justify-between">
                   <div>
@@ -530,9 +532,9 @@ export const MyRestaurants: React.FC = () => {
                           </thead>
                           <tbody className="divide-y divide-[#E2E9E3]">
                             {productSummary.map((prod, idx) => {
-                              const isKeyProduct = 
-                                prod.productName.toLowerCase().includes('hand wash') || 
-                                prod.productName.toLowerCase().includes('foam') || 
+                              const isKeyProduct =
+                                prod.productName.toLowerCase().includes('hand wash') ||
+                                prod.productName.toLowerCase().includes('foam') ||
                                 prod.productName.toLowerCase().includes('hrt') ||
                                 prod.productName.toLowerCase().includes('ht roll');
 
@@ -541,8 +543,8 @@ export const MyRestaurants: React.FC = () => {
                                   <td className="py-2.5 px-3">
                                     <div className="font-semibold text-[#123C32] flex items-center gap-1.5">
                                       {prod.productName.toLowerCase().includes('foam') ? '🧼' :
-                                       prod.productName.toLowerCase().includes('hand wash') ? '🧴' :
-                                       prod.productName.toLowerCase().includes('roll') ? '🧻' : '📦'}
+                                        prod.productName.toLowerCase().includes('hand wash') ? '🧴' :
+                                          prod.productName.toLowerCase().includes('roll') ? '🧻' : '📦'}
                                       <span>{prod.productName}</span>
                                     </div>
                                     <span className="text-[10px] text-[#78847D] block">Last ordered: {prod.lastDate}</span>
@@ -660,7 +662,7 @@ export const MyRestaurants: React.FC = () => {
               <span className="text-[11px] text-[#78847D] hidden sm:inline">
                 Live synchronization with Purity outlet procurement ledger
               </span>
-              <button 
+              <button
                 onClick={() => setSelectedRestaurant(null)}
                 className="btn-secondary text-xs w-full sm:w-auto px-4 py-2 cursor-pointer"
               >

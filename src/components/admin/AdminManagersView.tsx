@@ -73,7 +73,7 @@ export const AdminManagersView: React.FC<AdminManagersViewProps> = ({ onToggleSi
             {onToggleSidebar && (
               <button 
                 onClick={onToggleSidebar} 
-                className="lg:hidden p-2 text-[#78847D] hover:text-[#123C32] bg-[#FFFFFF] border border-[#E2E9E3] rounded-xl hover:bg-[#F7F5EF] transition-colors shadow-xs"
+                className="hidden md:inline-flex lg:hidden p-2 text-[#78847D] hover:text-[#123C32] bg-[#FFFFFF] border border-[#E2E9E3] rounded-xl hover:bg-[#F7F5EF] transition-colors shadow-xs"
                 aria-label="Toggle navigation menu"
               >
                 <Menu className="w-5 h-5" />
