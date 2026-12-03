@@ -156,7 +156,27 @@ export const AdminSalesAnalytics: React.FC<AdminSalesAnalyticsProps> = ({ onTogg
           </h3>
           <p className="text-xs text-[#78847D] mb-4">Product volume across all referred dining accounts</p>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="sm:hidden divide-y divide-[#E2E9E3]">
+            {productList.map((p, idx) => (
+              <div key={idx} className="py-2.5 space-y-1 text-xs min-w-0">
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <span className="font-semibold text-[#123C32] flex items-start gap-1.5 min-w-0">
+                    <Package className="w-3.5 h-3.5 text-[#1B6B50] shrink-0 mt-0.5" />
+                    <span className="break-words">{p.name}</span>
+                  </span>
+                  <span className="font-bold text-[#123C32] shrink-0">₹{p.amount.toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-[#78847D]">
+                  <span>{p.category}</span>
+                  <span>{p.units} units</span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden sm:block">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase">

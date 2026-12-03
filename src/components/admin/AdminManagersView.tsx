@@ -106,7 +106,7 @@ export const AdminManagersView: React.FC<AdminManagersViewProps> = ({ onToggleSi
       <div className="space-y-2">
         {/* Sub-Navigation Tabs (hidden when viewing a manager's full-page detail view) */}
         {!isViewingProfile && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             {tabs.map(tab => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;

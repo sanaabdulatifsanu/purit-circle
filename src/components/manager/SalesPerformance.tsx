@@ -218,15 +218,35 @@ export const SalesPerformance: React.FC = () => {
 
       {/* Product-Wise Sales Table (PRD Section 10) */}
       <div className="purity-card overflow-hidden">
-        <div className="p-4 border-b border-[#E2E9E3] flex items-center justify-between bg-[#F7F5EF]/50">
-          <div>
+        <div className="p-4 border-b border-[#E2E9E3] flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#F7F5EF]/50">
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-[#123C32]">Product-Wise Sales Table</h3>
-            <p className="text-xs text-[#78847D]">Itemized product dispatches across your referred restaurants</p>
+            <p className="text-xs text-[#78847D] break-words">Itemized product dispatches across your referred restaurants</p>
           </div>
-          <span className="text-xs text-[#78847D] font-mono">Purity SKU Catalog v2</span>
+          <span className="text-xs text-[#78847D] font-mono shrink-0">Purity SKU Catalog v2</span>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Product Cards */}
+        <div className="sm:hidden divide-y divide-[#E2E9E3]">
+          {productData.map((prod, idx) => (
+            <div key={idx} className="p-3.5 space-y-1.5 text-xs min-w-0">
+              <div className="flex items-start justify-between gap-2 min-w-0">
+                <div className="font-semibold text-[#123C32] flex items-start gap-1.5 min-w-0">
+                  <Package className="w-3.5 h-3.5 text-[#1B6B50] shrink-0 mt-0.5" />
+                  <span className="break-words">{prod.name}</span>
+                </div>
+                <span className="font-bold text-[#123C32] shrink-0">₹{prod.amount.toLocaleString('en-IN')}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#78847D]">
+                <span>{prod.category} • {prod.units} units</span>
+                <span className="font-bold text-[#21865A]">+₹{(prod.amount * 0.1).toLocaleString('en-IN')}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden sm:block">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase">

@@ -946,174 +946,237 @@ export const AdminRewardClaims: React.FC = () => {
 
             {/* TAB 1: MANAGER CLAIMS & DISBURSEMENTS TABLE */}
             {tableFilter === 'manager' && (
-              <div className="overflow-x-auto rounded-b-2xl">
-                <table className="w-full min-w-[820px] text-left text-xs">
-                  <thead>
-                    <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-left whitespace-nowrap min-w-[140px]">Manager</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[105px]">Payout Date</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-right whitespace-nowrap min-w-[110px]">Prev. Balance</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-left min-w-[190px] sm:min-w-[240px]">Selected Reward</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-right whitespace-nowrap min-w-[105px]">Reward Value</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-right whitespace-nowrap min-w-[105px]">Left Balance</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[95px]">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E9E3]">
-                    {filteredClaims.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-8 text-center text-[#78847D] text-xs">
-                          <p>No reward claims found matching your filters.</p>
-                          {(search || hasActiveDateFilter) && (
-                            <button
-                              onClick={() => {
-                                setSearch('');
-                                handleResetDateFilter();
-                              }}
-                              className="mt-2 inline-block text-xs font-semibold text-[#0E3B2E] hover:underline"
-                            >
-                              Reset search & date filters
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredClaims.map(claim => {
+              <div className="rounded-b-2xl">
+                {filteredClaims.length === 0 ? (
+                  <div className="py-8 px-4 text-center text-[#78847D] text-xs">
+                    <p>No reward claims found matching your filters.</p>
+                    {(search || hasActiveDateFilter) && (
+                      <button
+                        onClick={() => {
+                          setSearch('');
+                          handleResetDateFilter();
+                        }}
+                        className="mt-2 inline-block text-xs font-semibold text-[#0E3B2E] hover:underline"
+                      >
+                        Reset search &amp; date filters
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Cards */}
+                    <div className="lg:hidden divide-y divide-[#E2E9E3]">
+                      {filteredClaims.map(claim => {
                         const { totalBalance, remainingBalance } = getClaimBalances(claim);
                         const manager = allManagers.find(m => m.id === claim.managerId);
                         const managerCode = manager?.referralCode || '1001';
 
                         return (
-                          <tr key={claim.id} className="border-b border-[#E2E9E3] hover:bg-[#F7F5EF] transition-colors">
-                            {/* 1. Manager (left-aligned, single line name) */}
-                            <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-left whitespace-nowrap min-w-[140px]">
-                              <div className="font-bold text-[#123C32] whitespace-nowrap">{claim.managerName}</div>
-                              <div className="text-[11px] text-[#78847D] mt-0.5 whitespace-nowrap">
-                                Code: <span className="font-mono font-semibold text-[#1B6B50]">{managerCode}</span>
+                          <div key={claim.id} className="p-3.5 space-y-2 text-xs min-w-0">
+                            <div className="flex items-start justify-between gap-2 min-w-0">
+                              <div className="min-w-0">
+                                <div className="font-bold text-[#123C32] break-words">{claim.managerName}</div>
+                                <div className="text-[11px] text-[#78847D]">
+                                  Code: <span className="font-mono font-semibold text-[#1B6B50]">{managerCode}</span> • {claim.claimedDate}
+                                </div>
                               </div>
-                            </td>
-
-                            {/* 2. Payout Date (center-aligned, single line) */}
-                            <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[105px]">
-                              <span className="font-mono text-xs text-[#202B27] font-medium">{claim.claimedDate}</span>
-                            </td>
-
-                            {/* 3. Prev. Balance (right-aligned, clean numeric currency) */}
-                            <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-right whitespace-nowrap min-w-[110px]">
-                              <span className="font-bold text-[#123C32] text-sm">
-                                ₹{totalBalance.toLocaleString('en-IN')}
-                              </span>
-                            </td>
-
-                            {/* 4. Selected Reward (left-aligned, readable width, clean line wrapping) */}
-                            <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-left min-w-[190px] sm:min-w-[240px]">
-                              <div className="font-semibold text-[#202B27] leading-snug break-words">
-                                {claim.rewardTitle}
-                              </div>
-                            </td>
-
-                            {/* 5. Reward Value (right-aligned, clean numeric currency) */}
-                            <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-right whitespace-nowrap min-w-[105px]">
-                              <span className="font-bold text-[#1B6B50] text-sm">
-                                ₹{claim.requiredAmount.toLocaleString('en-IN')}
-                              </span>
-                            </td>
-
-                            {/* 6. Left Balance (right-aligned, clean numeric currency) */}
-                            <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-right whitespace-nowrap min-w-[105px]">
-                              <span className="font-extrabold text-[#21865A] text-sm">
-                                ₹{remainingBalance.toLocaleString('en-IN')}
-                              </span>
-                            </td>
-
-                            {/* 7. Status (center-aligned) */}
-                            <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[95px]">
-                              <span className="inline-flex items-center text-[11px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full">
+                              <span className="inline-flex items-center text-[10px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2 py-0.5 rounded-full shrink-0">
                                 Completed
                               </span>
-                            </td>
-                          </tr>
+                            </div>
+
+                            <div className="font-semibold text-[#202B27] break-words">{claim.rewardTitle}</div>
+
+                            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#E2E9E3]/60 text-[11px]">
+                              <div className="min-w-0">
+                                <span className="text-[10px] text-[#78847D] block">Prev. Bal</span>
+                                <span className="font-bold text-[#123C32] block truncate">₹{totalBalance.toLocaleString('en-IN')}</span>
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-[10px] text-[#78847D] block">Reward</span>
+                                <span className="font-bold text-[#1B6B50] block truncate">₹{claim.requiredAmount.toLocaleString('en-IN')}</span>
+                              </div>
+                              <div className="min-w-0 text-right">
+                                <span className="text-[10px] text-[#78847D] block">Left Bal</span>
+                                <span className="font-extrabold text-[#21865A] block truncate">₹{remainingBalance.toLocaleString('en-IN')}</span>
+                              </div>
+                            </div>
+                          </div>
                         );
-                      })
-                    )}
-                  </tbody>
-                </table>
+                      })}
+                    </div>
+
+                    {/* Desktop Table */}
+                    <div className="hidden lg:block">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
+                            <th className="py-3.5 px-4 text-left">Manager</th>
+                            <th className="py-3.5 px-4 text-center">Payout Date</th>
+                            <th className="py-3.5 px-4 text-right">Prev. Balance</th>
+                            <th className="py-3.5 px-4 text-left">Selected Reward</th>
+                            <th className="py-3.5 px-4 text-right">Reward Value</th>
+                            <th className="py-3.5 px-4 text-right">Left Balance</th>
+                            <th className="py-3.5 px-4 text-center">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E9E3]">
+                          {filteredClaims.map(claim => {
+                            const { totalBalance, remainingBalance } = getClaimBalances(claim);
+                            const manager = allManagers.find(m => m.id === claim.managerId);
+                            const managerCode = manager?.referralCode || '1001';
+
+                            return (
+                              <tr key={claim.id} className="border-b border-[#E2E9E3] hover:bg-[#F7F5EF] transition-colors">
+                                <td className="py-3.5 px-4 text-left">
+                                  <div className="font-bold text-[#123C32]">{claim.managerName}</div>
+                                  <div className="text-[11px] text-[#78847D] mt-0.5">
+                                    Code: <span className="font-mono font-semibold text-[#1B6B50]">{managerCode}</span>
+                                  </div>
+                                </td>
+
+                                <td className="py-3.5 px-4 text-center">
+                                  <span className="font-mono text-xs text-[#202B27] font-medium">{claim.claimedDate}</span>
+                                </td>
+
+                                <td className="py-3.5 px-4 text-right">
+                                  <span className="font-bold text-[#123C32] text-sm">
+                                    ₹{totalBalance.toLocaleString('en-IN')}
+                                  </span>
+                                </td>
+
+                                <td className="py-3.5 px-4 text-left">
+                                  <div className="font-semibold text-[#202B27] leading-snug break-words">
+                                    {claim.rewardTitle}
+                                  </div>
+                                </td>
+
+                                <td className="py-3.5 px-4 text-right">
+                                  <span className="font-bold text-[#1B6B50] text-sm">
+                                    ₹{claim.requiredAmount.toLocaleString('en-IN')}
+                                  </span>
+                                </td>
+
+                                <td className="py-3.5 px-4 text-right">
+                                  <span className="font-extrabold text-[#21865A] text-sm">
+                                    ₹{remainingBalance.toLocaleString('en-IN')}
+                                  </span>
+                                </td>
+
+                                <td className="py-3.5 px-4 text-center">
+                                  <span className="inline-flex items-center text-[11px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full">
+                                    Completed
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
             {/* TAB 2: REFERRAL MANAGEMENT (FIRST-REFERRAL BONUS PAYOUTS TABLE) */}
             {tableFilter === 'referral' && (
-              <div className="overflow-x-auto rounded-b-2xl">
-                <table className="w-full min-w-[680px] text-left text-xs">
-                  <thead>
-                    <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-left whitespace-nowrap min-w-[150px]">Beneficiary Manager</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[105px]">Payout Date</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-left min-w-[150px]">Referred Manager</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[110px]">Bonus Amount</th>
-                      <th className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[100px]">Payout Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E9E3]">
-                    {filteredReferralRecords.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="py-8 text-center text-[#78847D] text-xs">
-                          <p>No referral bonus payout records found matching your filters.</p>
-                          {(search || hasActiveDateFilter) && (
-                            <button
-                              onClick={() => {
-                                setSearch('');
-                                handleResetDateFilter();
-                              }}
-                              className="mt-2 inline-block text-xs font-semibold text-[#0E3B2E] hover:underline"
-                            >
-                              Reset search & date filters
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredReferralRecords.map(rec => (
-                        <tr key={rec.id} className="border-b border-[#E2E9E3] hover:bg-[#F7F5EF] transition-colors">
-                          {/* 1. Beneficiary Manager (left-aligned, single line name) */}
-                          <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-left whitespace-nowrap min-w-[150px]">
-                            <div className="font-bold text-[#123C32] whitespace-nowrap">{rec.beneficiaryName}</div>
-                            <div className="text-[11px] text-[#78847D] mt-0.5 whitespace-nowrap">
-                              Code: <span className="font-mono font-semibold text-[#1B6B50]">{rec.beneficiaryCode}</span>
+              <div className="rounded-b-2xl">
+                {filteredReferralRecords.length === 0 ? (
+                  <div className="py-8 px-4 text-center text-[#78847D] text-xs">
+                    <p>No referral bonus payout records found matching your filters.</p>
+                    {(search || hasActiveDateFilter) && (
+                      <button
+                        onClick={() => {
+                          setSearch('');
+                          handleResetDateFilter();
+                        }}
+                        className="mt-2 inline-block text-xs font-semibold text-[#0E3B2E] hover:underline"
+                      >
+                        Reset search &amp; date filters
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Cards */}
+                    <div className="lg:hidden divide-y divide-[#E2E9E3]">
+                      {filteredReferralRecords.map(rec => (
+                        <div key={rec.id} className="p-3.5 space-y-2 text-xs min-w-0">
+                          <div className="flex items-start justify-between gap-2 min-w-0">
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#123C32] break-words">{rec.beneficiaryName}</div>
+                              <div className="text-[11px] text-[#78847D]">
+                                Code: <span className="font-mono font-semibold text-[#1B6B50]">{rec.beneficiaryCode}</span> • {rec.payoutDate}
+                              </div>
                             </div>
-                          </td>
-
-                          {/* 2. Payout Date (center-aligned) */}
-                          <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[105px]">
-                            <span className="font-mono text-xs text-[#202B27] font-medium">{rec.payoutDate}</span>
-                          </td>
-
-                          {/* 3. Referred Manager (left-aligned) */}
-                          <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-left min-w-[150px]">
-                            <div className="font-semibold text-[#202B27]">{rec.referredName}</div>
-                            <div className="text-[11px] text-[#78847D] mt-0.5">
-                              Code: <span className="font-mono text-[#D5AE62] font-semibold">{rec.referredCode}</span>
-                            </div>
-                          </td>
-
-                          {/* 4. Bonus Amount (center-aligned) */}
-                          <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[110px]">
-                            <span className="font-extrabold text-[#D5AE62] text-sm">
+                            <span className="font-extrabold text-[#D5AE62] text-sm shrink-0">
                               ₹{rec.bonusAmount.toLocaleString('en-IN')}
                             </span>
-                          </td>
-
-                          {/* 5. Payout Status (center-aligned) */}
-                          <td className="py-3.5 px-4 sm:py-4 sm:px-5 text-center whitespace-nowrap min-w-[100px]">
-                            <span className="inline-flex items-center text-[11px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full">
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#E2E9E3]/60 text-[11px]">
+                            <span className="text-[#202B27] break-words">
+                              Referred: <strong>{rec.referredName}</strong> ({rec.referredCode})
+                            </span>
+                            <span className="inline-flex items-center text-[10px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2 py-0.5 rounded-full">
                               Completed
                             </span>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Table */}
+                    <div className="hidden lg:block">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
+                            <th className="py-3.5 px-4 text-left">Beneficiary Manager</th>
+                            <th className="py-3.5 px-4 text-center">Payout Date</th>
+                            <th className="py-3.5 px-4 text-left">Referred Manager</th>
+                            <th className="py-3.5 px-4 text-center">Bonus Amount</th>
+                            <th className="py-3.5 px-4 text-center">Payout Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E9E3]">
+                          {filteredReferralRecords.map(rec => (
+                            <tr key={rec.id} className="border-b border-[#E2E9E3] hover:bg-[#F7F5EF] transition-colors">
+                              <td className="py-3.5 px-4 text-left">
+                                <div className="font-bold text-[#123C32]">{rec.beneficiaryName}</div>
+                                <div className="text-[11px] text-[#78847D] mt-0.5">
+                                  Code: <span className="font-mono font-semibold text-[#1B6B50]">{rec.beneficiaryCode}</span>
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4 text-center">
+                                <span className="font-mono text-xs text-[#202B27] font-medium">{rec.payoutDate}</span>
+                              </td>
+
+                              <td className="py-3.5 px-4 text-left">
+                                <div className="font-semibold text-[#202B27]">{rec.referredName}</div>
+                                <div className="text-[11px] text-[#78847D] mt-0.5">
+                                  Code: <span className="font-mono text-[#D5AE62] font-semibold">{rec.referredCode}</span>
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4 text-center">
+                                <span className="font-extrabold text-[#D5AE62] text-sm">
+                                  ₹{rec.bonusAmount.toLocaleString('en-IN')}
+                                </span>
+                              </td>
+
+                              <td className="py-3.5 px-4 text-center">
+                                <span className="inline-flex items-center text-[11px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full">
+                                  Completed
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>

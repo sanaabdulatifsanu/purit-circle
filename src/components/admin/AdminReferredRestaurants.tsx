@@ -122,7 +122,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 bg-[#F7F5EF] p-1 rounded-lg border border-[#E2E9E3] text-xs shrink-0 overflow-x-auto">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1 bg-[#F7F5EF] p-1 rounded-lg border border-[#E2E9E3] text-xs w-full sm:w-auto">
           {[
             { id: 'all', label: `All (${restaurants.length})` },
             { id: 'pending', label: `Pending Approvals (${restaurants.filter(r => r.status === 'pending').length})` },
@@ -132,7 +132,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
             <button
               key={tab.id}
               onClick={() => setTabFilter(tab.id as any)}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${tabFilter === tab.id
+              className={`px-2.5 sm:px-3 py-1.5 rounded-md font-medium transition-colors text-center truncate ${tabFilter === tab.id
                 ? 'bg-[#123C32] text-white shadow-xs font-semibold'
                 : 'text-[#78847D] hover:text-[#123C32]'
                 }`}
@@ -161,9 +161,60 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
         </div>
       )}
 
-      {/* Table */}
+      {/* Table / Mobile Cards */}
       <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl shadow-subtle overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Cards */}
+        <div className="md:hidden divide-y divide-[#E2E9E3]">
+          {filtered.length === 0 ? (
+            <div className="py-10 px-4 text-center text-xs text-[#78847D]">
+              No restaurants found matching your criteria.
+            </div>
+          ) : (
+            filtered.map(rest => {
+              const refMgr = getReferringManagerDisplay(rest);
+              return (
+                <div key={rest.id} className="p-3.5 space-y-2.5 text-xs min-w-0">
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-[#123C32] break-words">{rest.restaurantName}</div>
+                      <div className="text-[11px] text-[#78847D] flex items-start gap-1 mt-0.5 break-words">
+                        <MapPin className="w-3 h-3 text-[#1B6B50] shrink-0 mt-0.5" />
+                        <span className="break-words">{rest.address ? `${rest.address}, ${rest.city}` : (rest.city || rest.mobile || '—')}</span>
+                      </div>
+                      <div className="text-[10px] text-[#78847D] mt-0.5 break-words">
+                        {rest.contactPerson} ({rest.mobile}) • {rest.submissionDate}
+                      </div>
+                    </div>
+                    <div className="shrink-0">
+                      <Badge status={rest.status} size="sm" />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E9E3]/60">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#123C32] mr-1.5">{refMgr.name}</span>
+                      <span className="text-[10px] font-mono text-[#1B6B50] font-semibold bg-[#1B6B50]/10 px-1.5 py-0.5 rounded">
+                        Code: {refMgr.code}
+                      </span>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="font-bold text-[#123C32]">₹{(rest.totalSales || 0).toLocaleString('en-IN')}</span>
+                    </div>
+                  </div>
+
+                  {rest.status === 'rejected' && rest.rejectionReason && (
+                    <div className="text-[10px] text-[#D9534F] break-words">
+                      {rest.rejectionReason}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase">

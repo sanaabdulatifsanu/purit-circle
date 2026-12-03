@@ -23,9 +23,35 @@ export const AdminWalletManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Global Ledger Table */}
+      {/* Global Ledger (Mobile Cards + Desktop Table) */}
       <div className="purity-card overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Cards */}
+        <div className="md:hidden divide-y divide-[#E2E9E3]">
+          {walletTransactions.map(tx => (
+            <div key={tx.id} className="p-3.5 space-y-2 text-xs min-w-0">
+              <div className="flex items-start justify-between gap-2 min-w-0">
+                <div className="min-w-0">
+                  <span className="font-mono font-bold text-[#123C32] block break-all">{tx.id}</span>
+                  <span className="text-[10px] text-[#78847D]">{tx.date} • {tx.category}</span>
+                </div>
+                <span className={`font-bold text-xs shrink-0 ${tx.type === 'CREDIT' ? 'text-[#21865A]' : 'text-[#D9534F]'}`}>
+                  {tx.type === 'CREDIT' ? `+₹${tx.amount.toLocaleString('en-IN')}` : `-₹${tx.amount.toLocaleString('en-IN')}`}
+                </span>
+              </div>
+              <div className="text-[11px] text-[#202B27] break-words">{tx.description}</div>
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#E2E9E3]/60 text-[10px] text-[#78847D]">
+                <span className="font-mono truncate">Ref: {tx.referenceId}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-bold text-[#123C32]">Bal: ₹{tx.balanceAfter.toLocaleString('en-IN')}</span>
+                  <Badge status={tx.status} size="sm" />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase">

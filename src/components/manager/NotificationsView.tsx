@@ -159,7 +159,7 @@ export const NotificationsView: React.FC = () => {
 
       {/* Admin Tab Filters */}
       {role === 'admin' && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           {[
             { id: 'all', label: `All Alerts (${roleNotifs.length})` },
             { id: 'verifications', label: `Verification Requests (${verificationNotifs.length})` },

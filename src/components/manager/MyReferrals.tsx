@@ -98,87 +98,135 @@ export const MyReferrals: React.FC = () => {
 
       {/* My Referred Managers List Table */}
       <div className="purity-card overflow-hidden">
-        <div className="p-4 border-b border-[#E2E9E3] flex items-center justify-between bg-[#F7F5EF]/50">
-          <div>
+        <div className="p-4 border-b border-[#E2E9E3] flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#F7F5EF]/50">
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-[#123C32]">Referred Managers List</h3>
-            <p className="text-xs text-[#78847D]">Managers registered using your referral code {currentManager.referralCode}</p>
+            <p className="text-xs text-[#78847D] break-words">Managers registered using your referral code {currentManager.referralCode}</p>
           </div>
-          <span className="text-xs font-semibold text-[#1B6B50]">{myReferredManagers.length} Active Records</span>
+          <span className="text-xs font-semibold text-[#1B6B50] shrink-0">{myReferredManagers.length} Active Records</span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase">
-                <th className="py-3 px-4">Manager Name</th>
-                <th className="py-3 px-4">Referral Code</th>
-                <th className="py-3 px-4">Joined Date</th>
-                <th className="py-3 px-4">Referred Restaurants</th>
-                <th className="py-3 px-4">Total Sales</th>
-                <th className="py-3 px-4 text-center">{formattedBonus} Referral Bonus Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2E9E3]">
-              {myReferredManagers.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-6 text-center text-[#78847D]">
-                    No managers registered under your code yet. Share your code to start earning referral bonuses.
-                  </td>
-                </tr>
-              ) : (
-                myReferredManagers.map(mgr => {
-                  const managerRestaurants = restaurants.filter(
-                    r => (r.managerId === mgr.id || (mgr.name && r.managerName?.toLowerCase() === mgr.name.toLowerCase())) && r.status === 'active'
-                  );
-                  const approvedOutlets = Math.max(mgr.referredRestaurantsCount || 0, managerRestaurants.length);
-                  const hasOutlets = approvedOutlets > 0;
-                  const isApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+        {myReferredManagers.length === 0 ? (
+          <div className="py-8 px-4 text-center text-xs text-[#78847D] break-words">
+            No managers registered under your code yet. Share your code to start earning referral bonuses.
+          </div>
+        ) : (
+          <>
+            {/* Mobile Card List (Zero Horizontal Scroll) */}
+            <div className="md:hidden divide-y divide-[#E2E9E3]">
+              {myReferredManagers.map(mgr => {
+                const managerRestaurants = restaurants.filter(
+                  r => (r.managerId === mgr.id || (mgr.name && r.managerName?.toLowerCase() === mgr.name.toLowerCase())) && r.status === 'active'
+                );
+                const approvedOutlets = Math.max(mgr.referredRestaurantsCount || 0, managerRestaurants.length);
+                const hasOutlets = approvedOutlets > 0;
+                const isApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
 
-                  return (
-                    <tr key={mgr.id} className="hover:bg-[#F7F5EF] transition-colors">
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-[#123C32]">{mgr.name}</div>
-                        <div className="text-[10px] text-[#78847D]">{mgr.mobile}</div>
-                      </td>
-
-                      <td className="py-3 px-4 font-mono font-bold text-[#1B6B50]">
-                        {mgr.referralCode}
-                      </td>
-
-                      <td className="py-3 px-4 text-[#78847D]">
-                        {mgr.registeredDate}
-                      </td>
-
-                      <td className="py-3 px-4 font-medium text-[#202B27]">
-                        {approvedOutlets} {approvedOutlets === 1 ? 'outlet' : 'outlets'}
-                      </td>
-
-                      <td className="py-3 px-4 font-bold text-[#123C32]">
+                return (
+                  <div key={mgr.id} className="p-3.5 space-y-2 text-xs min-w-0">
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#123C32] break-words">{mgr.name}</div>
+                        <div className="text-[11px] text-[#78847D] break-words">
+                          <span className="font-mono font-bold text-[#1B6B50]">{mgr.referralCode}</span> • {mgr.mobile} • {mgr.registeredDate}
+                        </div>
+                      </div>
+                      <span className="font-bold text-[#123C32] shrink-0">
                         ₹{mgr.totalSalesGenerated.toLocaleString('en-IN')}
-                      </td>
+                      </span>
+                    </div>
 
-                      <td className="py-3 px-4 text-center">
-                        {isApproved ? (
-                          <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Credited
-                          </span>
-                        ) : hasOutlets ? (
-                          <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[11px]">
-                            <Clock className="w-3.5 h-3.5" /> Pending Admin Approval
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 bg-[#78847D]/10 text-[#78847D] border border-[#78847D]/30 px-2.5 py-0.5 rounded-full font-medium text-[11px]">
-                            <Clock className="w-3.5 h-3.5" /> Awaiting Restaurant Onboarding
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                      <span className="font-medium text-[#202B27]">
+                        {approvedOutlets} {approvedOutlets === 1 ? 'outlet' : 'outlets'}
+                      </span>
+                      {isApproved ? (
+                        <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[10px]">
+                          <CheckCircle2 className="w-3 h-3" /> ₹2,000 Credited
+                        </span>
+                      ) : hasOutlets ? (
+                        <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[10px]">
+                          <Clock className="w-3 h-3" /> Pending Admin Approval
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 bg-[#78847D]/10 text-[#78847D] border border-[#78847D]/30 px-2.5 py-0.5 rounded-full font-medium text-[10px]">
+                          <Clock className="w-3 h-3" /> Awaiting Onboarding
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase">
+                    <th className="py-3 px-4">Manager Name</th>
+                    <th className="py-3 px-4">Referral Code</th>
+                    <th className="py-3 px-4">Joined Date</th>
+                    <th className="py-3 px-4">Referred Restaurants</th>
+                    <th className="py-3 px-4">Total Sales</th>
+                    <th className="py-3 px-4 text-center">{formattedBonus} Referral Bonus Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E9E3]">
+                  {myReferredManagers.map(mgr => {
+                    const managerRestaurants = restaurants.filter(
+                      r => (r.managerId === mgr.id || (mgr.name && r.managerName?.toLowerCase() === mgr.name.toLowerCase())) && r.status === 'active'
+                    );
+                    const approvedOutlets = Math.max(mgr.referredRestaurantsCount || 0, managerRestaurants.length);
+                    const hasOutlets = approvedOutlets > 0;
+                    const isApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+
+                    return (
+                      <tr key={mgr.id} className="hover:bg-[#F7F5EF] transition-colors">
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-[#123C32]">{mgr.name}</div>
+                          <div className="text-[10px] text-[#78847D]">{mgr.mobile}</div>
+                        </td>
+
+                        <td className="py-3 px-4 font-mono font-bold text-[#1B6B50]">
+                          {mgr.referralCode}
+                        </td>
+
+                        <td className="py-3 px-4 text-[#78847D]">
+                          {mgr.registeredDate}
+                        </td>
+
+                        <td className="py-3 px-4 font-medium text-[#202B27]">
+                          {approvedOutlets} {approvedOutlets === 1 ? 'outlet' : 'outlets'}
+                        </td>
+
+                        <td className="py-3 px-4 font-bold text-[#123C32]">
+                          ₹{mgr.totalSalesGenerated.toLocaleString('en-IN')}
+                        </td>
+
+                        <td className="py-3 px-4 text-center">
+                          {isApproved ? (
+                            <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Credited
+                            </span>
+                          ) : hasOutlets ? (
+                            <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[11px]">
+                              <Clock className="w-3.5 h-3.5" /> Pending Admin Approval
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 bg-[#78847D]/10 text-[#78847D] border border-[#78847D]/30 px-2.5 py-0.5 rounded-full font-medium text-[11px]">
+                              <Clock className="w-3.5 h-3.5" /> Awaiting Restaurant Onboarding
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
 
     </div>

@@ -174,135 +174,191 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
         </div>
       )}
 
-      {/* Table View */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs border-collapse">
-          <thead>
-            <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
-              <th className="py-3.5 px-4 w-[22%] min-w-[170px]">Referred By (Referrer)</th>
-              <th className="py-3.5 px-4 w-[22%] min-w-[160px]">Referred Manager</th>
-              <th className="py-3.5 px-4 w-[24%] min-w-[180px]">Referred Outlets</th>
-              <th className="py-3.5 px-4 w-[12%] min-w-[90px] text-center">Status</th>
-              <th className="py-3.5 px-4 w-[20%] min-w-[170px] text-center">₹2,000 Bonus Approval</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#E2E9E3]">
-            {filteredGroups.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="py-12 text-center text-[#78847D]">
-                  <div className="flex flex-col items-center justify-center gap-2">
-                    <Layers className="w-8 h-8 text-[#78847D]/30" />
-                    <span className="text-sm font-semibold text-[#123C32]">No referral records found</span>
-                    <span className="text-xs text-[#78847D]">
-                      Try adjusting your search terms or filter selection.
-                    </span>
-                  </div>
-                </td>
-              </tr>
-            ) : (
-              filteredGroups.map(group => (
-                group.referredManagers.map((mgr, idx) => {
-                  const outlets = getOutletsForManager(mgr.id, mgr.name);
-                  const activeOutlets = outlets.filter(o => o.status === 'active');
-                  const hasApprovedOutlets = activeOutlets.length > 0 || (mgr.referredRestaurantsCount > 0);
-                  const isBonusApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
-                  const isFirst = idx === 0;
+      {/* Table / Mobile Cards View */}
+      {filteredGroups.length === 0 ? (
+        <div className="py-12 px-4 text-center text-[#78847D]">
+          <div className="flex flex-col items-center justify-center gap-2">
+            <Layers className="w-8 h-8 text-[#78847D]/30" />
+            <span className="text-sm font-semibold text-[#123C32]">No referral records found</span>
+            <span className="text-xs text-[#78847D] break-words">
+              Try adjusting your search terms or filter selection.
+            </span>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Mobile Grouped Cards */}
+          <div className="md:hidden divide-y divide-[#E2E9E3]">
+            {filteredGroups.map(group =>
+              group.referredManagers.map(mgr => {
+                const outlets = getOutletsForManager(mgr.id, mgr.name);
+                const activeOutlets = outlets.filter(o => o.status === 'active');
+                const hasApprovedOutlets = activeOutlets.length > 0 || (mgr.referredRestaurantsCount > 0);
+                const isBonusApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
 
-                  return (
-                    <tr 
-                      key={mgr.id} 
-                      className="hover:bg-[#F7F5EF]/60 transition-colors"
-                    >
-                      {/* 1. REFERRED BY (REFERRER) - Spans all referred managers in this group */}
-                      {isFirst && (
-                        <td 
-                          rowSpan={group.referredManagers.length} 
-                          className="py-3.5 px-4 align-top border-r border-[#E2E9E3]/40 bg-white"
-                        >
-                          <div className="font-bold text-[#123C32] flex items-center gap-1.5 flex-wrap">
-                            {group.referrerManagerId && onSelectProfileManagerId ? (
-                              <button
-                                type="button"
-                                onClick={() => onSelectProfileManagerId(group.referrerManagerId!)}
-                                className="group/name text-left font-bold text-[#123C32] hover:text-[#1B6B50] flex items-center gap-1 transition-colors focus:outline-none"
-                                title={`Click to view full manager profile for ${group.referrerName}`}
-                              >
-                                <span className="group-hover/name:underline underline-offset-2 decoration-[#1B6B50]">
-                                  {group.referrerName}
-                                </span>
-                                <ChevronRight className="w-3.5 h-3.5 text-[#78847D] opacity-40 group-hover/name:opacity-100 group-hover/name:translate-x-0.5 group-hover/name:text-[#1B6B50] transition-all shrink-0" />
-                              </button>
-                            ) : (
-                              <span>{group.referrerName}</span>
-                            )}
-                            <span className="font-mono text-[10px] font-bold text-[#1B6B50] bg-[#1B6B50]/10 px-1.5 py-0.5 rounded">
-                              ({group.referrerCode})
-                            </span>
-                          </div>
-                        </td>
-                      )}
-
-                      {/* 2. REFERRED MANAGER */}
-                      <td className="py-3.5 px-4 align-top">
-                        <div className="flex items-center gap-1.5 min-h-[24px] flex-wrap">
-                          <span className="font-bold text-[#123C32]">{mgr.name}</span>
+                return (
+                  <div key={mgr.id} className="p-3.5 space-y-2 text-xs min-w-0">
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#123C32] flex flex-wrap items-center gap-1">
+                          <span className="break-words">{mgr.name}</span>
                           <span className="font-mono text-[10px] font-bold text-[#1B6B50] bg-[#1B6B50]/10 px-1.5 py-0.5 rounded">
                             ({mgr.referralCode})
                           </span>
                         </div>
-                      </td>
+                        <div className="text-[11px] text-[#78847D] mt-0.5 break-words">
+                          Referred by: <strong className="text-[#123C32]">{group.referrerName}</strong> ({group.referrerCode})
+                        </div>
+                      </div>
+                      <Badge status={mgr.status} size="sm" />
+                    </div>
 
-                      {/* 3. REFERRED OUTLETS */}
-                      <td className="py-3.5 px-4 align-top">
-                        <div className="flex items-center min-h-[24px]">
-                          {outlets.length > 0 ? (
-                            <span className="text-[#202B27] font-medium text-xs">
-                              {outlets[0].restaurantName}
-                              {outlets.length > 1 && ` (+${outlets.length - 1} more)`}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E9E3]/60">
+                      <span className="text-[11px] text-[#202B27] break-words">
+                        {outlets.length > 0
+                          ? `${outlets[0].restaurantName}${outlets.length > 1 ? ` (+${outlets.length - 1} more)` : ''}`
+                          : '0 outlets onboarded'}
+                      </span>
+
+                      {isBonusApproved ? (
+                        <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[10px]">
+                          <CheckCircle2 className="w-3 h-3" /> ₹2,000 Approved
+                        </span>
+                      ) : hasApprovedOutlets ? (
+                        <button
+                          type="button"
+                          onClick={() => handleApprove(mgr.id, mgr.name, group.referrerCode, group.referrerManagerId)}
+                          className="px-2.5 py-1 bg-[#21865A] hover:bg-[#1B6B50] text-white rounded-lg text-[10px] font-bold shadow-xs inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3 h-3" /> Approve ₹2,000
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-[#78847D] italic">Awaiting Outlets</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
+                  <th className="py-3.5 px-4 w-[22%]">Referred By (Referrer)</th>
+                  <th className="py-3.5 px-4 w-[22%]">Referred Manager</th>
+                  <th className="py-3.5 px-4 w-[24%]">Referred Outlets</th>
+                  <th className="py-3.5 px-4 w-[12%] text-center">Status</th>
+                  <th className="py-3.5 px-4 w-[20%] text-center">₹2,000 Bonus Approval</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E9E3]">
+                {filteredGroups.map(group => (
+                  group.referredManagers.map((mgr, idx) => {
+                    const outlets = getOutletsForManager(mgr.id, mgr.name);
+                    const activeOutlets = outlets.filter(o => o.status === 'active');
+                    const hasApprovedOutlets = activeOutlets.length > 0 || (mgr.referredRestaurantsCount > 0);
+                    const isBonusApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+                    const isFirst = idx === 0;
+
+                    return (
+                      <tr 
+                        key={mgr.id} 
+                        className="hover:bg-[#F7F5EF]/60 transition-colors"
+                      >
+                        {/* 1. REFERRED BY (REFERRER) - Spans all referred managers in this group */}
+                        {isFirst && (
+                          <td 
+                            rowSpan={group.referredManagers.length} 
+                            className="py-3.5 px-4 align-top border-r border-[#E2E9E3]/40 bg-white"
+                          >
+                            <div className="font-bold text-[#123C32] flex items-center gap-1.5 flex-wrap">
+                              {group.referrerManagerId && onSelectProfileManagerId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectProfileManagerId(group.referrerManagerId!)}
+                                  className="group/name text-left font-bold text-[#123C32] hover:text-[#1B6B50] flex items-center gap-1 transition-colors focus:outline-none"
+                                  title={`Click to view full manager profile for ${group.referrerName}`}
+                                >
+                                  <span className="group-hover/name:underline underline-offset-2 decoration-[#1B6B50]">
+                                    {group.referrerName}
+                                  </span>
+                                  <ChevronRight className="w-3.5 h-3.5 text-[#78847D] opacity-40 group-hover/name:opacity-100 group-hover/name:translate-x-0.5 group-hover/name:text-[#1B6B50] transition-all shrink-0" />
+                                </button>
+                              ) : (
+                                <span>{group.referrerName}</span>
+                              )}
+                              <span className="font-mono text-[10px] font-bold text-[#1B6B50] bg-[#1B6B50]/10 px-1.5 py-0.5 rounded">
+                                ({group.referrerCode})
+                              </span>
+                            </div>
+                          </td>
+                        )}
+
+                        {/* 2. REFERRED MANAGER */}
+                        <td className="py-3.5 px-4 align-top">
+                          <div className="flex items-center gap-1.5 min-h-[24px] flex-wrap">
+                            <span className="font-bold text-[#123C32]">{mgr.name}</span>
+                            <span className="font-mono text-[10px] font-bold text-[#1B6B50] bg-[#1B6B50]/10 px-1.5 py-0.5 rounded">
+                              ({mgr.referralCode})
                             </span>
+                          </div>
+                        </td>
+
+                        {/* 3. REFERRED OUTLETS */}
+                        <td className="py-3.5 px-4 align-top">
+                          <div className="flex items-center min-h-[24px]">
+                            {outlets.length > 0 ? (
+                              <span className="text-[#202B27] font-medium text-xs">
+                                {outlets[0].restaurantName}
+                                {outlets.length > 1 && ` (+${outlets.length - 1} more)`}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-[#78847D] italic">
+                                0 outlets onboarded
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* 4. STATUS */}
+                        <td className="py-3.5 px-4 align-top text-center">
+                          <div className="flex items-center justify-center min-h-[24px]">
+                            <Badge status={mgr.status} size="sm" />
+                          </div>
+                        </td>
+
+                        {/* 5. APPROVE ₹2,000 BONUS ACTION */}
+                        <td className="py-3.5 px-4 align-top text-center">
+                          {isBonusApproved ? (
+                            <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full font-bold text-[11px]">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Approved
+                            </span>
+                          ) : hasApprovedOutlets ? (
+                            <button
+                              type="button"
+                              onClick={() => handleApprove(mgr.id, mgr.name, group.referrerCode, group.referrerManagerId)}
+                              className="px-2.5 py-1 bg-[#21865A] hover:bg-[#1B6B50] text-white rounded-lg text-[11px] font-bold shadow-xs inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" /> Approve ₹2,000
+                            </button>
                           ) : (
-                            <span className="text-xs text-[#78847D] italic">
-                              0 outlets onboarded
+                            <span className="text-[11px] text-[#78847D] italic">
+                              Awaiting Outlets
                             </span>
                           )}
-                        </div>
-                      </td>
-
-                      {/* 4. STATUS */}
-                      <td className="py-3.5 px-4 align-top text-center">
-                        <div className="flex items-center justify-center min-h-[24px]">
-                          <Badge status={mgr.status} size="sm" />
-                        </div>
-                      </td>
-
-                      {/* 5. APPROVE ₹2,000 BONUS ACTION */}
-                      <td className="py-3.5 px-4 align-top text-center">
-                        {isBonusApproved ? (
-                          <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full font-bold text-[11px]">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Approved
-                          </span>
-                        ) : hasApprovedOutlets ? (
-                          <button
-                            type="button"
-                            onClick={() => handleApprove(mgr.id, mgr.name, group.referrerCode, group.referrerManagerId)}
-                            className="px-2.5 py-1 bg-[#21865A] hover:bg-[#1B6B50] text-white rounded-lg text-[11px] font-bold shadow-xs inline-flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Check className="w-3 h-3" /> Approve ₹2,000
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-[#78847D] italic">
-                            Awaiting Outlets
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </div>
   );
 };

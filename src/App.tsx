@@ -72,7 +72,7 @@ const MainLayout: React.FC = () => {
         };
 
   return (
-    <div className="min-h-screen bg-[#F7F5EF] flex">
+    <div className="min-h-screen bg-[#F7F5EF] flex overflow-x-hidden max-w-full">
       {/* Sidebar Navigation */}
       <Sidebar 
         isOpen={sidebarOpen} 
@@ -80,7 +80,7 @@ const MainLayout: React.FC = () => {
       />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
+      <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-x-hidden lg:pl-64">
         {/* Top Header - Rendered strictly for Managers; Omitted completely for Admin (who have dedicated internal header cards) */}
         {role === 'manager' ? (
           !isNotificationsView && (
@@ -132,7 +132,7 @@ const MainLayout: React.FC = () => {
         )}
 
         {/* Dynamic Page Content */}
-        <main className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full min-w-0 mx-auto overflow-x-hidden">
           {role === 'manager' ? (
             <>
               {managerSubView === 'overview' && <ManagerOverview />}

@@ -16,6 +16,13 @@
   --color-border: #E2E9E3;
 }
 
+html,
+body,
+#root {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
 body {
   background-color: var(--color-background);
   color: var(--color-text-primary);
@@ -56,6 +63,7 @@ body {
   border: 1px solid #E2E9E3;
   border-radius: 12px;
   box-shadow: 0 1px 3px 0 rgba(18, 60, 50, 0.04);
+  max-width: 100%;
 }
 
 /* Primary Button */

@@ -215,118 +215,183 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
             />
           </div>
 
-          {/* Managers Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
-                    <th className="py-3.5 px-4 min-w-[210px]">Manager Name</th>
-                    <th className="py-3.5 px-4 min-w-[100px]">Unique Code</th>
-                    <th className="py-3.5 px-4 min-w-[125px]">Referred By</th>
-                    <th className="py-3.5 px-4 min-w-[125px]">Referred Restaurants</th>
-                    <th className="py-3.5 px-4 min-w-[120px] text-right">Generated Sales</th>
-                    <th className="py-3.5 px-4 min-w-[130px] text-right">Wallet Balance</th>
-                    <th className="py-3.5 px-4 min-w-[120px] text-center">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E9E3]">
-                  {filteredManagers.map(mgr => {
-                    const isActive = mgr.status === 'active';
-                    const { commissionRate, grossSalesCommission, redeemedAmount, netWalletBalance } = getManagerCalculatedWallet(mgr);
+          {/* Managers List (Mobile Cards + Desktop Table) */}
+          {filteredManagers.length === 0 ? (
+            <div className="py-12 px-4 text-center text-[#78847D]">
+              <p className="font-medium text-sm">No managers found</p>
+              <p className="text-xs mt-1">Try adjusting your search query or filter selection.</p>
+            </div>
+          ) : (
+            <>
+              {/* Mobile Cards */}
+              <div className="md:hidden divide-y divide-[#E2E9E3]">
+                {filteredManagers.map(mgr => {
+                  const isActive = mgr.status === 'active';
+                  const { netWalletBalance } = getManagerCalculatedWallet(mgr);
+                  const referrer = resolveReferrerInfo(mgr.referredByCode, allManagers, mgr.referredByName);
 
-                    return (
-                      <tr key={mgr.id} className="hover:bg-[#F7F5EF]/60 transition-colors">
-                        {/* Manager Name (Interactive Link to Profile) */}
-                        <td className="py-3.5 px-4">
-                          <div>
-                            <button
-                              type="button"
-                              onClick={() => handleSelectProfile(mgr.id)}
-                              className="group/name text-left font-bold text-[#123C32] hover:text-[#1B6B50] flex items-center gap-1 transition-colors focus:outline-none"
-                              title={`Click to view full manager profile for ${mgr.name}`}
-                            >
-                              <span className="group-hover/name:underline underline-offset-2 decoration-[#1B6B50]">
-                                {mgr.name}
-                              </span>
-                              <ChevronRight className="w-3.5 h-3.5 text-[#78847D] opacity-40 group-hover/name:opacity-100 group-hover/name:translate-x-0.5 group-hover/name:text-[#1B6B50] transition-all shrink-0" />
-                            </button>
-                            <div className="text-[10px] text-[#78847D]">{mgr.mobile}</div>
+                  return (
+                    <div key={mgr.id} className="p-3.5 space-y-2.5 text-xs min-w-0">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectProfile(mgr.id)}
+                            className="group/name text-left font-bold text-[#123C32] hover:text-[#1B6B50] flex items-center gap-1 transition-colors focus:outline-none max-w-full"
+                          >
+                            <span className="group-hover/name:underline underline-offset-2 decoration-[#1B6B50] break-words">
+                              {mgr.name}
+                            </span>
+                            <ChevronRight className="w-3.5 h-3.5 text-[#78847D] shrink-0" />
+                          </button>
+                          <div className="text-[11px] text-[#78847D] mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span>{mgr.mobile}</span>
+                            <span className="font-mono font-bold text-[#1B6B50] bg-[#1B6B50]/10 px-1.5 py-0.5 rounded text-[10px]">
+                              {mgr.referralCode}
+                            </span>
                           </div>
-                        </td>
+                        </div>
 
-                    {/* Unique Code */}
-                    <td className="py-3.5 px-4">
-                      <span className="font-mono font-bold text-[#1B6B50] bg-[#1B6B50]/10 px-2 py-0.5 rounded">
-                        {mgr.referralCode}
-                      </span>
-                    </td>
-
-                    {/* Referred By */}
-                    <td className="py-3.5 px-4">
-                      {(() => {
-                        const referrer = resolveReferrerInfo(mgr.referredByCode, allManagers, mgr.referredByName);
-                        return (
-                          <>
-                            <span className="font-medium text-[#202B27]">{referrer.name}</span>
-                            <span className="text-[10px] font-mono text-[#78847D] block">({referrer.code})</span>
-                          </>
-                        );
-                      })()}
-                    </td>
-
-                    {/* Referred Restaurants */}
-                    <td className="py-3.5 px-4 font-medium text-[#202B27]">
-                      {mgr.referredRestaurantsCount} outlets
-                    </td>
-
-                    {/* Generated Sales */}
-                    <td className="py-3.5 px-4 text-right">
-                      <div className="font-bold text-[#123C32]">
-                        ₹{mgr.totalSalesGenerated.toLocaleString('en-IN')}
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border capitalize shrink-0 ${
+                            isActive
+                              ? 'bg-[#21865A]/10 text-[#21865A] border-[#21865A]/30'
+                              : 'bg-[#D9534F]/10 text-[#D9534F]/80 border-[#D9534F]/25'
+                          }`}
+                        >
+                          {mgr.status}
+                        </span>
                       </div>
-                      <span className="text-[10px] text-[#78847D] block">Approved outlets</span>
-                    </td>
 
-                    {/* Wallet Balance (Sales Commission Only) */}
-                    <td className="py-3.5 px-4 text-right">
-                      <div className="font-bold text-[#D5AE62]">
-                        ₹{netWalletBalance.toLocaleString('en-IN')}
+                      <div className="text-[11px] text-[#78847D] break-words">
+                        Referred by: <strong className="text-[#202B27]">{referrer.name}</strong>{' '}
+                        <span className="font-mono">({referrer.code})</span>
                       </div>
-                      <span 
-                        className="text-[10px] text-[#78847D] block"
-                        title={`Sales: ₹${mgr.totalSalesGenerated.toLocaleString('en-IN')} × ${commissionRate}% = ₹${grossSalesCommission.toLocaleString('en-IN')}${redeemedAmount > 0 ? ` minus ₹${redeemedAmount.toLocaleString('en-IN')} redeemed` : ''}. Referral bonuses strictly excluded.`}
-                      >
-                        Sales comm. only
-                      </span>
-                    </td>
 
-                    {/* Read-Only Status Badge Column */}
-                    <td className="py-3.5 px-4 text-center">
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border capitalize ${
-                          isActive
-                            ? 'bg-[#21865A]/10 text-[#21865A] border-[#21865A]/30'
-                            : 'bg-[#D9534F]/10 text-[#D9534F]/80 border-[#D9534F]/25'
-                        }`}
-                      >
-                        {mgr.status}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
+                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#E2E9E3]/60 text-[11px]">
+                        <div className="min-w-0">
+                          <span className="text-[10px] text-[#78847D] block">Outlets</span>
+                          <span className="font-bold text-[#202B27]">{mgr.referredRestaurantsCount}</span>
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[10px] text-[#78847D] block">Sales</span>
+                          <span className="font-bold text-[#123C32] block truncate">₹{mgr.totalSalesGenerated.toLocaleString('en-IN')}</span>
+                        </div>
+                        <div className="min-w-0 text-right">
+                          <span className="text-[10px] text-[#78847D] block">Wallet</span>
+                          <span className="font-bold text-[#D5AE62] block truncate">₹{netWalletBalance.toLocaleString('en-IN')}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
 
-              {filteredManagers.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-[#78847D]">
-                    <p className="font-medium text-sm">No managers found</p>
-                    <p className="text-xs mt-1">Try adjusting your search query or filter selection.</p>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-            </table>
-          </div>
+              {/* Desktop Table */}
+              <div className="hidden md:block">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
+                      <th className="py-3.5 px-4">Manager Name</th>
+                      <th className="py-3.5 px-4">Unique Code</th>
+                      <th className="py-3.5 px-4">Referred By</th>
+                      <th className="py-3.5 px-4">Referred Restaurants</th>
+                      <th className="py-3.5 px-4 text-right">Generated Sales</th>
+                      <th className="py-3.5 px-4 text-right">Wallet Balance</th>
+                      <th className="py-3.5 px-4 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E9E3]">
+                    {filteredManagers.map(mgr => {
+                      const isActive = mgr.status === 'active';
+                      const { commissionRate, grossSalesCommission, redeemedAmount, netWalletBalance } = getManagerCalculatedWallet(mgr);
+
+                      return (
+                        <tr key={mgr.id} className="hover:bg-[#F7F5EF]/60 transition-colors">
+                          {/* Manager Name (Interactive Link to Profile) */}
+                          <td className="py-3.5 px-4">
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectProfile(mgr.id)}
+                                className="group/name text-left font-bold text-[#123C32] hover:text-[#1B6B50] flex items-center gap-1 transition-colors focus:outline-none"
+                                title={`Click to view full manager profile for ${mgr.name}`}
+                              >
+                                <span className="group-hover/name:underline underline-offset-2 decoration-[#1B6B50]">
+                                  {mgr.name}
+                                </span>
+                                <ChevronRight className="w-3.5 h-3.5 text-[#78847D] opacity-40 group-hover/name:opacity-100 group-hover/name:translate-x-0.5 group-hover/name:text-[#1B6B50] transition-all shrink-0" />
+                              </button>
+                              <div className="text-[10px] text-[#78847D]">{mgr.mobile}</div>
+                            </div>
+                          </td>
+
+                      {/* Unique Code */}
+                      <td className="py-3.5 px-4">
+                        <span className="font-mono font-bold text-[#1B6B50] bg-[#1B6B50]/10 px-2 py-0.5 rounded">
+                          {mgr.referralCode}
+                        </span>
+                      </td>
+
+                      {/* Referred By */}
+                      <td className="py-3.5 px-4">
+                        {(() => {
+                          const referrer = resolveReferrerInfo(mgr.referredByCode, allManagers, mgr.referredByName);
+                          return (
+                            <>
+                              <span className="font-medium text-[#202B27]">{referrer.name}</span>
+                              <span className="text-[10px] font-mono text-[#78847D] block">({referrer.code})</span>
+                            </>
+                          );
+                        })()}
+                      </td>
+
+                      {/* Referred Restaurants */}
+                      <td className="py-3.5 px-4 font-medium text-[#202B27]">
+                        {mgr.referredRestaurantsCount} outlets
+                      </td>
+
+                      {/* Generated Sales */}
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="font-bold text-[#123C32]">
+                          ₹{mgr.totalSalesGenerated.toLocaleString('en-IN')}
+                        </div>
+                        <span className="text-[10px] text-[#78847D] block">Approved outlets</span>
+                      </td>
+
+                      {/* Wallet Balance (Sales Commission Only) */}
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="font-bold text-[#D5AE62]">
+                          ₹{netWalletBalance.toLocaleString('en-IN')}
+                        </div>
+                        <span 
+                          className="text-[10px] text-[#78847D] block"
+                          title={`Sales: ₹${mgr.totalSalesGenerated.toLocaleString('en-IN')} × ${commissionRate}% = ₹${grossSalesCommission.toLocaleString('en-IN')}${redeemedAmount > 0 ? ` minus ₹${redeemedAmount.toLocaleString('en-IN')} redeemed` : ''}. Referral bonuses strictly excluded.`}
+                        >
+                          Sales comm. only
+                        </span>
+                      </td>
+
+                      {/* Read-Only Status Badge Column */}
+                      <td className="py-3.5 px-4 text-center">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border capitalize ${
+                            isActive
+                              ? 'bg-[#21865A]/10 text-[#21865A] border-[#21865A]/30'
+                              : 'bg-[#D9534F]/10 text-[#D9534F]/80 border-[#D9534F]/25'
+                          }`}
+                        >
+                          {mgr.status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       )}
 

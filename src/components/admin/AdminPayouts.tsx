@@ -487,87 +487,126 @@ export const AdminPayouts: React.FC = () => {
           </button>
         </div>
 
-        {/* 5-Column Payouts Table */}
-        <div className="overflow-x-auto rounded-b-2xl">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
-                <th className="py-3.5 px-5">Manager</th>
-                <th className="py-3.5 px-5">Date</th>
-                <th className="py-3.5 px-5">Selected Reward</th>
-                <th className="py-3.5 px-5 text-right">Total Balance</th>
-                <th className="py-3.5 px-5 text-right">Remaining Balance</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2E9E3]">
-              {filteredPayouts.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-[#78847D] text-xs">
-                    <p>No payout records found matching your filters.</p>
-                    {(search || hasActiveDateFilter) && (
-                      <button
-                        onClick={() => {
-                          setSearch('');
-                          handleResetDateFilter();
-                        }}
-                        className="mt-2 inline-block text-xs font-semibold text-[#0E3B2E] hover:underline"
-                      >
-                        Reset search & date filters
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                filteredPayouts.map(claim => {
+        {/* 5-Column Payouts (Mobile Cards + Desktop Table) */}
+        <div className="rounded-b-2xl">
+          {filteredPayouts.length === 0 ? (
+            <div className="py-8 px-4 text-center text-[#78847D] text-xs">
+              <p>No payout records found matching your filters.</p>
+              {(search || hasActiveDateFilter) && (
+                <button
+                  onClick={() => {
+                    setSearch('');
+                    handleResetDateFilter();
+                  }}
+                  className="mt-2 inline-block text-xs font-semibold text-[#0E3B2E] hover:underline"
+                >
+                  Reset search &amp; date filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Mobile Cards */}
+              <div className="md:hidden divide-y divide-[#E2E9E3]">
+                {filteredPayouts.map(claim => {
                   const { totalBalance, remainingBalance } = getClaimBalances(claim);
                   const manager = allManagers.find(m => m.id === claim.managerId);
                   const managerCode = manager?.referralCode || '1001';
 
                   return (
-                    <tr key={claim.id} className="hover:bg-[#F7F5EF] transition-colors">
-                      {/* 1. Manager */}
-                      <td className="py-3.5 px-5">
-                        <div className="font-bold text-[#123C32]">{claim.managerName}</div>
-                        <div className="text-[11px] text-[#78847D] mt-0.5">
-                          Code: <span className="font-mono font-semibold text-[#1B6B50]">{managerCode}</span>
+                    <div key={claim.id} className="p-3.5 space-y-2 text-xs min-w-0">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#123C32] break-words">{claim.managerName}</div>
+                          <div className="text-[11px] text-[#78847D]">
+                            Code: <span className="font-mono font-semibold text-[#1B6B50]">{managerCode}</span> • {claim.claimedDate}
+                          </div>
                         </div>
-                      </td>
+                        <span className="font-bold text-[#1B6B50] shrink-0">
+                          ₹{claim.requiredAmount.toLocaleString('en-IN')}
+                        </span>
+                      </div>
 
-                      {/* 2. Date */}
-                      <td className="py-3.5 px-5">
-                        <span className="font-mono text-xs text-[#202B27] font-medium">{claim.claimedDate}</span>
-                      </td>
+                      <div className="font-semibold text-[#202B27] break-words">{claim.rewardTitle}</div>
 
-                      {/* 3. Selected Reward (chosen reward name and its ₹ value) */}
-                      <td className="py-3.5 px-5">
-                        <div className="font-semibold text-[#202B27] max-w-sm">{claim.rewardTitle}</div>
-                        <div className="hidden sm:flex text-[11px] font-bold text-[#1B6B50] mt-0.5 items-center gap-1.5">
-                          <span>₹{claim.requiredAmount.toLocaleString('en-IN')}</span>
-                          <span className="text-[10px] font-normal text-[#78847D]">value</span>
-                        </div>
-                      </td>
-
-                      {/* 4. Total Balance (available before redemption) */}
-                      <td className="py-3.5 px-5 text-right">
-                        <div className="font-bold text-[#123C32] text-sm">
-                          ₹{totalBalance.toLocaleString('en-IN')}
-                        </div>
-                        <span className="hidden sm:block text-[10px] text-[#78847D]">Before Redemption</span>
-                      </td>
-
-                      {/* 5. Remaining Balance (remaining reward balance after deducting selected reward) */}
-                      <td className="py-3.5 px-5 text-right">
-                        <div className="font-extrabold text-[#21865A] text-sm">
-                          ₹{remainingBalance.toLocaleString('en-IN')}
-                        </div>
-                        <span className="hidden sm:block text-[10px] text-[#21865A]/80">After Deduction</span>
-                      </td>
-                    </tr>
+                      <div className="flex items-center justify-between pt-2 border-t border-[#E2E9E3]/60 text-[11px]">
+                        <span className="text-[#78847D]">
+                          Total: <strong className="text-[#123C32]">₹{totalBalance.toLocaleString('en-IN')}</strong>
+                        </span>
+                        <span className="text-[#78847D]">
+                          Remaining: <strong className="text-[#21865A]">₹{remainingBalance.toLocaleString('en-IN')}</strong>
+                        </span>
+                      </div>
+                    </div>
                   );
-                })
-              )}
-            </tbody>
-          </table>
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase tracking-wider">
+                      <th className="py-3.5 px-5">Manager</th>
+                      <th className="py-3.5 px-5">Date</th>
+                      <th className="py-3.5 px-5">Selected Reward</th>
+                      <th className="py-3.5 px-5 text-right">Total Balance</th>
+                      <th className="py-3.5 px-5 text-right">Remaining Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E9E3]">
+                    {filteredPayouts.map(claim => {
+                      const { totalBalance, remainingBalance } = getClaimBalances(claim);
+                      const manager = allManagers.find(m => m.id === claim.managerId);
+                      const managerCode = manager?.referralCode || '1001';
+
+                      return (
+                        <tr key={claim.id} className="hover:bg-[#F7F5EF] transition-colors">
+                          {/* 1. Manager */}
+                          <td className="py-3.5 px-5">
+                            <div className="font-bold text-[#123C32]">{claim.managerName}</div>
+                            <div className="text-[11px] text-[#78847D] mt-0.5">
+                              Code: <span className="font-mono font-semibold text-[#1B6B50]">{managerCode}</span>
+                            </div>
+                          </td>
+
+                          {/* 2. Date */}
+                          <td className="py-3.5 px-5">
+                            <span className="font-mono text-xs text-[#202B27] font-medium">{claim.claimedDate}</span>
+                          </td>
+
+                          {/* 3. Selected Reward (chosen reward name and its ₹ value) */}
+                          <td className="py-3.5 px-5">
+                            <div className="font-semibold text-[#202B27] max-w-sm">{claim.rewardTitle}</div>
+                            <div className="hidden sm:flex text-[11px] font-bold text-[#1B6B50] mt-0.5 items-center gap-1.5">
+                              <span>₹{claim.requiredAmount.toLocaleString('en-IN')}</span>
+                              <span className="text-[10px] font-normal text-[#78847D]">value</span>
+                            </div>
+                          </td>
+
+                          {/* 4. Total Balance (available before redemption) */}
+                          <td className="py-3.5 px-5 text-right">
+                            <div className="font-bold text-[#123C32] text-sm">
+                              ₹{totalBalance.toLocaleString('en-IN')}
+                            </div>
+                            <span className="hidden sm:block text-[10px] text-[#78847D]">Before Redemption</span>
+                          </td>
+
+                          {/* 5. Remaining Balance (remaining reward balance after deducting selected reward) */}
+                          <td className="py-3.5 px-5 text-right">
+                            <div className="font-extrabold text-[#21865A] text-sm">
+                              ₹{remainingBalance.toLocaleString('en-IN')}
+                            </div>
+                            <span className="hidden sm:block text-[10px] text-[#21865A]/80">After Deduction</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

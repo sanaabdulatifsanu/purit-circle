@@ -63,7 +63,58 @@ export const AdminReferralRewards: React.FC = () => {
           <span className="text-xs font-semibold text-[#1B6B50]">{allManagers.filter(m => m.referredByCode).length} Relationships</span>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Cards */}
+        <div className="md:hidden divide-y divide-[#E2E9E3]">
+          {allManagers.filter(m => m.referredByCode).map(mgr => {
+            const hasOutlets = mgr.referredRestaurantsCount > 0;
+            const isApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+            const referrer = resolveReferrerInfo(mgr.referredByCode, allManagers, mgr.referredByName);
+
+            return (
+              <div key={mgr.id} className="p-3.5 space-y-2 text-xs min-w-0">
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <span className="font-bold text-[#123C32] block break-words">{mgr.name}</span>
+                    <span className="font-mono text-[10px] text-[#78847D] break-words">Code: {mgr.referralCode} • {mgr.mobile}</span>
+                  </div>
+                  <span className="font-medium text-[#202B27] shrink-0">{mgr.referredRestaurantsCount} outlets</span>
+                </div>
+                <div className="text-[11px] text-[#78847D] break-words">
+                  Referred by: <strong className="text-[#202B27]">{referrer.name}</strong> ({referrer.code})
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5">
+                  {hasOutlets ? (
+                    <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2 py-0.5 rounded-full font-bold text-[10px]">
+                      <CheckCircle2 className="w-3 h-3" /> Outlet Onboarded
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2 py-0.5 rounded-full font-medium text-[10px]">
+                      <Clock className="w-3 h-3" /> 0 Outlets
+                    </span>
+                  )}
+
+                  {isApproved ? (
+                    <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[10px]">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Approved
+                    </span>
+                  ) : hasOutlets ? (
+                    <button
+                      onClick={() => handleApproveBonus(mgr.id, mgr.name, mgr.referredByCode || 'A1001')}
+                      className="px-2.5 py-1 bg-[#21865A] hover:bg-[#1B6B50] text-white rounded-lg text-[10px] font-semibold shadow-xs inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Check className="w-3 h-3" /> Approve ₹2,000
+                    </button>
+                  ) : (
+                    <span className="text-[10px] text-[#78847D] italic">Locked</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[11px] font-semibold uppercase">

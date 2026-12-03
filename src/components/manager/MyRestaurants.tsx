@@ -168,104 +168,183 @@ export const MyRestaurants: React.FC = () => {
         </div>
 
         {/* Table Body */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] uppercase tracking-wider text-[11px] font-semibold">
-                <th className="py-3 px-4">Restaurant Info</th>
-                <th className="py-3 px-4">Category & City</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Orders & Volume</th>
-                <th className="py-3 px-4 text-right">Total Sales</th>
-                <th className="py-3 px-4 text-right">Total Rewards</th>
-                <th className="py-3 px-4 text-center">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2E9E3]">
-              {filteredRestaurants.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-[#78847D]">
-                    No restaurants match your search or filters. Click "+ Add Restaurant" to refer a new outlet.
-                  </td>
-                </tr>
-              ) : (
-                filteredRestaurants.map(rest => {
-                  const restOrders = getSalesForRestaurant(rest);
-                  const orderCount = rest.totalOrders ?? restOrders.length;
-                  const unitCount =
-                    rest.totalUnitsSold ??
-                    restOrders.reduce(
-                      (sum, tx) => sum + tx.items.reduce((s, it) => s + (it.unitsSold || 0), 0),
-                      0
-                    );
-                  const displaySales = rest.totalSales > 0 ? rest.totalSales : rest.monthlySales;
-
-                  return (
-                  <tr 
-                    key={rest.id} 
-                    className="hover:bg-[#F7F5EF] transition-colors cursor-pointer"
-                    onClick={() => setSelectedRestaurant(rest)}
-                  >
-                    <td className="py-3 px-4">
-                      <div className="font-bold text-[#123C32]">{rest.restaurantName}</div>
-                      <div className="text-[11px] text-[#78847D] flex items-center gap-1 mt-0.5">
-                        <MapPin className="w-3 h-3 text-[#1B6B50]" /> {rest.address || rest.city}
-                      </div>
-                    </td>
-
-                    <td className="py-3 px-4">
-                      <span className="font-medium text-[#202B27]">{rest.category}</span>
-                      <span className="text-[#78847D] block text-[11px]">{rest.city}, {rest.state}</span>
-                    </td>
-
-                    <td className="py-3 px-4">
-                      <Badge status={rest.status} size="sm" />
-                      {rest.status === 'rejected' && rest.rejectionReason && (
-                        <span className="text-[10px] text-[#D9534F] block mt-0.5 truncate max-w-xs" title={rest.rejectionReason}>
-                          {rest.rejectionReason}
-                        </span>
-                      )}
-                    </td>
-
-                    <td className="py-3 px-4 text-right">
-                      {rest.status === 'active' ? (
-                        <div>
-                          <span className="font-bold text-[#123C32]">{orderCount} orders</span>
-                          <span className="text-[11px] text-[#78847D] block">{unitCount} items sold</span>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] text-[#78847D]">—</span>
-                      )}
-                    </td>
-
-                    <td className="py-3 px-4 text-right font-bold text-[#123C32]">
-                      ₹{displaySales.toLocaleString('en-IN')}
-                    </td>
-
-                    <td className="py-3 px-4 text-right font-bold text-[#21865A]">
-                      ₹{rest.totalRewardsGenerated.toLocaleString('en-IN')}
-                    </td>
-
-                    <td className="py-3 px-4 text-center">
-                      <button 
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedRestaurant(rest);
-                        }}
-                        className="p-1.5 rounded-lg text-[#78847D] hover:text-[#123C32] hover:bg-[#123C32]/10 transition-colors"
-                        title="View Restaurant Details"
-                        aria-label="Actions"
-                      >
-                        <MoreVertical className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
+        {filteredRestaurants.length === 0 ? (
+          <div className="py-8 px-4 text-center text-xs text-[#78847D] break-words">
+            No restaurants match your search or filters. Click "+ Add Restaurant" to refer a new outlet.
+          </div>
+        ) : (
+          <>
+            {/* Mobile Card List (Zero Horizontal Scroll) */}
+            <div className="md:hidden divide-y divide-[#E2E9E3]">
+              {filteredRestaurants.map(rest => {
+                const restOrders = getSalesForRestaurant(rest);
+                const orderCount = rest.totalOrders ?? restOrders.length;
+                const unitCount =
+                  rest.totalUnitsSold ??
+                  restOrders.reduce(
+                    (sum, tx) => sum + tx.items.reduce((s, it) => s + (it.unitsSold || 0), 0),
+                    0
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                const displaySales = rest.totalSales > 0 ? rest.totalSales : rest.monthlySales;
+
+                return (
+                  <div
+                    key={rest.id}
+                    onClick={() => setSelectedRestaurant(rest)}
+                    className="p-3.5 hover:bg-[#F7F5EF] transition-colors cursor-pointer space-y-2.5 min-w-0"
+                  >
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-xs text-[#123C32] break-words">{rest.restaurantName}</div>
+                        <div className="text-[11px] text-[#78847D] flex items-start gap-1 mt-0.5 break-words">
+                          <MapPin className="w-3 h-3 text-[#1B6B50] shrink-0 mt-0.5" />
+                          <span className="break-words">{rest.address || rest.city}</span>
+                        </div>
+                        <div className="text-[10px] text-[#78847D] mt-0.5 break-words">
+                          {rest.category} • {rest.city}, {rest.state}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Badge status={rest.status} size="sm" />
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedRestaurant(rest);
+                          }}
+                          className="p-1 rounded-lg text-[#78847D] hover:text-[#123C32] hover:bg-[#123C32]/10 transition-colors"
+                          title="View Restaurant Details"
+                          aria-label="Actions"
+                        >
+                          <MoreVertical className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {rest.status === 'rejected' && rest.rejectionReason && (
+                      <div className="text-[10px] text-[#D9534F] break-words">
+                        {rest.rejectionReason}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#E2E9E3]/60 text-[11px]">
+                      <div className="min-w-0">
+                        <span className="text-[10px] text-[#78847D] block">Orders</span>
+                        <span className="font-bold text-[#123C32] block truncate">
+                          {rest.status === 'active' ? `${orderCount} (${unitCount})` : '—'}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-[10px] text-[#78847D] block">Total Sales</span>
+                        <span className="font-bold text-[#123C32] block truncate">
+                          ₹{displaySales.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <div className="min-w-0 text-right">
+                        <span className="text-[10px] text-[#78847D] block">Rewards</span>
+                        <span className="font-bold text-[#21865A] block truncate">
+                          ₹{rest.totalRewardsGenerated.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] uppercase tracking-wider text-[11px] font-semibold">
+                    <th className="py-3 px-4">Restaurant Info</th>
+                    <th className="py-3 px-4">Category & City</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Orders & Volume</th>
+                    <th className="py-3 px-4 text-right">Total Sales</th>
+                    <th className="py-3 px-4 text-right">Total Rewards</th>
+                    <th className="py-3 px-4 text-center">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E9E3]">
+                  {filteredRestaurants.map(rest => {
+                    const restOrders = getSalesForRestaurant(rest);
+                    const orderCount = rest.totalOrders ?? restOrders.length;
+                    const unitCount =
+                      rest.totalUnitsSold ??
+                      restOrders.reduce(
+                        (sum, tx) => sum + tx.items.reduce((s, it) => s + (it.unitsSold || 0), 0),
+                        0
+                      );
+                    const displaySales = rest.totalSales > 0 ? rest.totalSales : rest.monthlySales;
+
+                    return (
+                    <tr 
+                      key={rest.id} 
+                      className="hover:bg-[#F7F5EF] transition-colors cursor-pointer"
+                      onClick={() => setSelectedRestaurant(rest)}
+                    >
+                      <td className="py-3 px-4">
+                        <div className="font-bold text-[#123C32]">{rest.restaurantName}</div>
+                        <div className="text-[11px] text-[#78847D] flex items-center gap-1 mt-0.5">
+                          <MapPin className="w-3 h-3 text-[#1B6B50]" /> {rest.address || rest.city}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-4">
+                        <span className="font-medium text-[#202B27]">{rest.category}</span>
+                        <span className="text-[#78847D] block text-[11px]">{rest.city}, {rest.state}</span>
+                      </td>
+
+                      <td className="py-3 px-4">
+                        <Badge status={rest.status} size="sm" />
+                        {rest.status === 'rejected' && rest.rejectionReason && (
+                          <span className="text-[10px] text-[#D9534F] block mt-0.5 truncate max-w-xs" title={rest.rejectionReason}>
+                            {rest.rejectionReason}
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 text-right">
+                        {rest.status === 'active' ? (
+                          <div>
+                            <span className="font-bold text-[#123C32]">{orderCount} orders</span>
+                            <span className="text-[11px] text-[#78847D] block">{unitCount} items sold</span>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-[#78847D]">—</span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 text-right font-bold text-[#123C32]">
+                        ₹{displaySales.toLocaleString('en-IN')}
+                      </td>
+
+                      <td className="py-3 px-4 text-right font-bold text-[#21865A]">
+                        ₹{rest.totalRewardsGenerated.toLocaleString('en-IN')}
+                      </td>
+
+                      <td className="py-3 px-4 text-center">
+                        <button 
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedRestaurant(rest);
+                          }}
+                          className="p-1.5 rounded-lg text-[#78847D] hover:text-[#123C32] hover:bg-[#123C32]/10 transition-colors"
+                          title="View Restaurant Details"
+                          aria-label="Actions"
+                        >
+                          <MoreVertical className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
 
       {/* RESTAURANT SALES DRILL-DOWN MODAL - FULLY REDESIGNED PRODUCT BREAKDOWN */}
@@ -398,7 +477,32 @@ export const MyRestaurants: React.FC = () => {
                     </div>
                   ) : (
                     <div className="border border-[#E2E9E3] rounded-xl overflow-hidden bg-white shadow-2xs">
-                      <div className="overflow-x-auto">
+                      {/* Mobile Product Cards */}
+                      <div className="sm:hidden divide-y divide-[#E2E9E3]">
+                        {productSummary.map((prod, idx) => (
+                          <div key={idx} className="p-3 space-y-1.5 text-xs min-w-0">
+                            <div className="flex items-start justify-between gap-2 min-w-0">
+                              <div className="font-semibold text-[#123C32] break-words min-w-0">
+                                {prod.productName}
+                              </div>
+                              <span className="inline-block font-bold text-[10px] px-2 py-0.5 rounded bg-[#123C32] text-white shrink-0">
+                                {prod.totalUnits} {prod.productName.toLowerCase().includes('roll') ? 'rolls' : prod.productName.toLowerCase().includes('wash') ? 'cans' : 'units'}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#78847D]">
+                              <span>{prod.category} • {prod.lastDate}</span>
+                              <span>
+                                <strong className="text-[#123C32] font-mono">₹{prod.totalAmount.toLocaleString('en-IN')}</strong>
+                                {' · '}
+                                <strong className="text-[#21865A] font-mono">+₹{prod.rewardEarned.toLocaleString('en-IN')}</strong>
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Desktop Product Table */}
+                      <div className="hidden sm:block">
                         <table className="w-full text-left text-xs">
                           <thead>
                             <tr className="bg-[#123C32]/5 border-b border-[#E2E9E3] text-[#78847D] text-[10px] font-bold uppercase tracking-wider">
