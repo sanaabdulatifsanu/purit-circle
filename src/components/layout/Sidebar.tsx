@@ -58,18 +58,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
       `}>
         {/* Brand Header */}
         <div className="p-5 border-b border-[#1B6B50] flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#D5AE62] to-[#B38D40] flex items-center justify-center text-[#123C32] shadow-md font-bold text-lg">
-              PC
-            </div>
-            <div>
-              <h1 className="font-bold text-base tracking-wide text-white flex items-center gap-1.5">
-                PURIT CIRCLE
-              </h1>
-              <p className="text-[11px] text-[#D5AE62] font-medium tracking-wider uppercase">
-                {role === 'manager' ? 'Partner Network' : 'System Administration'}
-              </p>
-            </div>
+          <div className="flex flex-col items-start min-w-0">
+            <img
+              src="/purit-circle-logo-white.png"
+              alt="Purit Circle"
+              className="h-9 sm:h-10 w-auto max-w-full object-contain"
+            />
+            <p className="text-[11px] text-[#D5AE62] font-medium tracking-wider uppercase mt-1.5">
+              {role === 'manager' ? 'Partner Network' : 'System Administration'}
+            </p>
           </div>
         </div>
 

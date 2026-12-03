@@ -196,17 +196,8 @@ export const NotificationsView: React.FC = () => {
               const linkedRestaurant = restaurants.find(r => r.id === notif.restaurantId);
               
               const restName = linkedRestaurant?.restaurantName || notif.verificationData?.restaurantName || 'Restaurant Outlet';
-              const owner = linkedRestaurant?.ownerName || notif.verificationData?.ownerName || 'N/A';
-              const contactPerson = linkedRestaurant?.contactPerson || notif.verificationData?.contactPerson || owner;
               const phone = linkedRestaurant?.mobile || notif.verificationData?.phone || 'N/A';
-              const email = linkedRestaurant?.email || notif.verificationData?.email || 'N/A';
-              const address = linkedRestaurant?.address || notif.verificationData?.address || 'N/A';
-              const city = linkedRestaurant?.city || notif.verificationData?.city || 'Bengaluru';
-              const state = linkedRestaurant?.state || notif.verificationData?.state || 'Karnataka';
-              const pinCode = linkedRestaurant?.pinCode || notif.verificationData?.pinCode || 'N/A';
               const gstNumber = linkedRestaurant?.gstNumber || notif.verificationData?.gstNumber || 'Not Provided';
-              const category = linkedRestaurant?.category || notif.verificationData?.category || 'Casual Dining';
-              const remarks = linkedRestaurant?.remarks || notif.verificationData?.remarks;
               const linkedMgr = allManagers.find(
                 m => m.id === (linkedRestaurant?.managerId || notif.downlineManagerId)
               );
@@ -391,37 +382,22 @@ export const NotificationsView: React.FC = () => {
                     <div className="overflow-hidden">
                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-4 border-t border-[#E2E9E3] items-stretch">
                     
-                    {/* Restaurant Profile & Commercial Details */}
+                    {/* Restaurant Details (Restaurant Name, Phone Number & GST Number Only) */}
                     <div className="h-full bg-[#F7F5EF] p-5 rounded-xl border border-[#E2E9E3] flex flex-col">
                       <div className="flex items-center justify-between pb-2.5 border-b border-[#E2E9E3]">
                         <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider flex items-center gap-1.5">
-                          <Store className="w-3.5 h-3.5 text-[#1B6B50]" /> Restaurant Profile
-                        </span>
-                        <span className="text-[10px] font-semibold bg-[#123C32]/10 text-[#123C32] px-2 py-0.5 rounded uppercase">
-                          {category}
+                          <Store className="w-3.5 h-3.5 text-[#1B6B50]" /> Restaurant Details
                         </span>
                       </div>
 
-                      <div className="flex-1 flex flex-col justify-between gap-3 pt-3.5 text-xs">
+                      <div className="flex-1 flex flex-col justify-center gap-3.5 pt-3.5 text-xs">
                         <div className="flex justify-between items-center gap-2">
                           <span className="text-[#78847D]">Restaurant Name:</span>
                           <span className="font-bold text-[#123C32] text-right">{restName}</span>
                         </div>
                         <div className="flex justify-between items-center gap-2">
-                          <span className="text-[#78847D]">Owner Name:</span>
-                          <span className="font-semibold text-[#202B27] text-right">{owner}</span>
-                        </div>
-                        <div className="flex justify-between items-center gap-2">
-                          <span className="text-[#78847D]">Contact Person:</span>
-                          <span className="font-medium text-[#202B27] text-right">{contactPerson}</span>
-                        </div>
-                        <div className="flex justify-between items-center gap-2">
-                          <span className="text-[#78847D]">Phone:</span>
+                          <span className="text-[#78847D]">Phone Number:</span>
                           <span className="font-mono font-medium text-[#123C32] text-right">{phone}</span>
-                        </div>
-                        <div className="flex justify-between items-center gap-2">
-                          <span className="text-[#78847D]">Email Address:</span>
-                          <span className="font-mono text-[#202B27] text-right">{email}</span>
                         </div>
                         <div className="flex justify-between items-center gap-2">
                           <span className="text-[#78847D]">GST Number:</span>
@@ -432,60 +408,21 @@ export const NotificationsView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Outlet Location & Referring Manager Details */}
-                    <div className="h-full bg-[#F7F5EF] p-5 rounded-xl border border-[#E2E9E3] flex flex-col justify-between gap-3">
-                      <div className="space-y-3">
-                        <div>
-                          <div className="flex items-center justify-between pb-2.5 border-b border-[#E2E9E3] mb-3">
-                            <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider flex items-center gap-1.5">
-                              <MapPin className="w-3.5 h-3.5 text-[#1B6B50]" /> Outlet Location
-                            </span>
-                          </div>
-
-                          <div className="space-y-2.5 text-xs">
-                            <div className="flex justify-between items-start gap-2">
-                              <span className="text-[#78847D] shrink-0">Full Street Address:</span>
-                              <span className="font-medium text-[#202B27] text-right">{address}</span>
-                            </div>
-                            <div className="flex justify-between items-center gap-2">
-                              <span className="text-[#78847D]">City:</span>
-                              <span className="font-medium text-[#202B27] text-right">{city}</span>
-                            </div>
-                            <div className="flex justify-between items-center gap-2">
-                              <span className="text-[#78847D]">State:</span>
-                              <span className="font-medium text-[#202B27] text-right">{state}</span>
-                            </div>
-                            <div className="flex justify-between items-center gap-2">
-                              <span className="text-[#78847D]">PIN Code:</span>
-                              <span className="font-mono font-medium text-[#202B27] text-right">{pinCode}</span>
-                            </div>
-                          </div>
+                    {/* Referring Manager & ERP Conversion Action */}
+                    <div className="h-full bg-[#F7F5EF] p-5 rounded-xl border border-[#E2E9E3] flex flex-col justify-between gap-4">
+                      <div>
+                        <div className="flex items-center justify-between pb-2.5 border-b border-[#E2E9E3] mb-3">
+                          <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider flex items-center gap-1.5">
+                            <User className="w-3.5 h-3.5 text-[#D5AE62]" /> Referring Manager
+                          </span>
+                          <span className="font-mono font-bold text-[#1B6B50] bg-[#1B6B50]/10 px-2 py-0.5 rounded text-[11px]">
+                            {mgrCode}
+                          </span>
                         </div>
-
-                        <div className="border-t border-[#E2E9E3] pt-3">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider flex items-center gap-1.5">
-                              <User className="w-3.5 h-3.5 text-[#D5AE62]" /> Referring Manager
-                            </span>
-                            <span className="font-mono font-bold text-[#1B6B50] bg-[#1B6B50]/10 px-2 py-0.5 rounded text-[11px]">
-                              {mgrCode}
-                            </span>
-                          </div>
-                          <div className="flex justify-between items-center text-xs gap-2">
-                            <span className="text-[#78847D]">Manager Name:</span>
-                            <span className="font-bold text-[#123C32] text-right">{mgrName}</span>
-                          </div>
+                        <div className="flex justify-between items-center text-xs gap-2">
+                          <span className="text-[#78847D]">Manager Name:</span>
+                          <span className="font-bold text-[#123C32] text-right">{mgrName}</span>
                         </div>
-                      </div>
-
-                      {/* Manager Note */}
-                      <div className="pt-3 border-t border-[#E2E9E3]">
-                        <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider block mb-1.5">
-                          Manager Note:
-                        </span>
-                        <p className="text-[11px] text-[#202B27] bg-[#FFFFFF] p-2.5 rounded-lg border border-[#E2E9E3] italic">
-                          "{remarks || 'No additional notes provided by manager.'}"
-                        </p>
                       </div>
 
                       {/* Convert to Purit Customer Banner in Expanded View */}

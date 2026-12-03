@@ -233,10 +233,12 @@ export const AuthenticationPage: React.FC = () => {
           
           {/* Centered Brand Header */}
           <div className="text-center mb-6">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#123C32] to-[#1B6B50] text-[#D5AE62] flex items-center justify-center font-black text-2xl mx-auto shadow-md mb-3">
-              PC
-            </div>
-            <h1 className="text-xl font-bold text-[#123C32]">PURIT CIRCLE</h1>
+            <img
+              src="/purit-circle-logo-green.png"
+              alt="Purit Circle"
+              className="h-14 sm:h-16 w-auto max-w-full mx-auto object-contain mb-3"
+            />
+            <h1 className="sr-only">PURIT CIRCLE</h1>
             <p className="text-xs text-[#78847D] mt-1">
               {activeTab === 'signin' ? 'Sign in to access your manager dashboard' : 'Create your manager referral account'}
             </p>
