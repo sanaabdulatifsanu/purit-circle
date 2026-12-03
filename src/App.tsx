@@ -11,7 +11,6 @@ import { ManagerOverview } from './components/manager/ManagerOverview';
 import { MyRestaurants } from './components/manager/MyRestaurants';
 import { SalesPerformance } from './components/manager/SalesPerformance';
 import { MyEarnings } from './components/manager/MyEarnings';
-import { RewardsWallet } from './components/manager/RewardsWallet';
 import { ClaimRewards } from './components/manager/ClaimRewards';
 import { MyReferrals } from './components/manager/MyReferrals';
 import { NotificationsView } from './components/manager/NotificationsView';
@@ -140,7 +139,6 @@ const MainLayout: React.FC = () => {
               {managerSubView === 'restaurants' && <MyRestaurants />}
               {managerSubView === 'sales' && <SalesPerformance />}
               {managerSubView === 'earnings' && <MyEarnings />}
-              {managerSubView === 'wallet' && <RewardsWallet />}
               {managerSubView === 'claim' && <ClaimRewards />}
               {managerSubView === 'referrals' && <MyReferrals />}
               {managerSubView === 'notifications' && <NotificationsView />}

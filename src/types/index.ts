@@ -5,7 +5,6 @@ export type ManagerSubView =
   | 'restaurants' 
   | 'sales' 
   | 'earnings' 
-  | 'wallet' 
   | 'claim' 
   | 'referrals' 
   | 'notifications' 

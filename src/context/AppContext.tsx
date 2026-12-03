@@ -232,7 +232,6 @@ export const getPathForView = (role: Role, subView: string, isAuthenticated: boo
     switch (subView) {
       case 'overview': return '/overview';
       case 'restaurants': return '/restaurants';
-      case 'wallet': return '/wallet';
       case 'claim': return '/claims';
       case 'referrals': return '/referrals';
       case 'profile': return '/profile';
@@ -253,7 +252,6 @@ export const getViewForPath = (path: string): { role: Role; view: ManagerSubView
 
   if (clean === '/overview') return { role: 'manager', view: 'overview' };
   if (clean === '/restaurants') return { role: 'manager', view: 'restaurants' };
-  if (clean === '/wallet') return { role: 'manager', view: 'wallet' };
   if (clean === '/claims' || clean === '/claim') return { role: 'manager', view: 'claim' };
   if (clean === '/referrals') return { role: 'manager', view: 'referrals' };
   if (clean === '/profile') return { role: 'manager', view: 'profile' };

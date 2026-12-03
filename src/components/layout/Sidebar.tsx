@@ -21,14 +21,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     setManagerSubView, 
     adminSubView, 
     setAdminSubView,
-    setClaimsViewMode,
-    currentManager 
+    setClaimsViewMode
   } = useApp();
 
   const managerMenuItems: { id: ManagerSubView; label: string }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'restaurants', label: 'My Restaurants' },
-    { id: 'wallet', label: 'Rewards Wallet' },
     { id: 'claim', label: 'Claim Rewards' },
     { id: 'referrals', label: 'My Referrals' },
     { id: 'profile', label: 'Profile' },
@@ -109,11 +107,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 >
                   <span className="tracking-wide">{item.label}</span>
                   <div className="flex items-center gap-2">
-                    {item.id === 'wallet' && (
-                      <span className="text-[10px] bg-[#D5AE62] text-[#123C32] px-1.5 py-0.5 rounded font-bold">
-                        ₹{currentManager.walletBalance.toLocaleString('en-IN')}
-                      </span>
-                    )}
                     {isActive && <ChevronRight className="w-3.5 h-3.5 text-[#D5AE62]" />}
                   </div>
                 </button>

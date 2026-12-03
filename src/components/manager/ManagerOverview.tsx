@@ -140,98 +140,85 @@ export const ManagerOverview: React.FC = () => {
   return (
     <div className="space-y-4 sm:space-y-6">
       
-      {/* Unified Rewards & KPI Summary Card */}
-      <div className="rounded-2xl bg-[#FFFFFF] border border-[#E2E9E3] shadow-sm overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-stretch">
+      {/* Unified Dark Green Rewards & KPI Card */}
+      <div className="relative rounded-2xl bg-gradient-to-br from-[#113829] to-[#1B4D38] text-white p-4 sm:p-6 shadow-elevated border border-[#1B6B50]/40 overflow-hidden">
+        <div className="pointer-events-none absolute -right-10 -top-10 w-36 h-36 rounded-full bg-[#D5AE62]/15 blur-2xl" />
 
-          {/* Primary Hero Section: Total Rewards Earned */}
-          <div className="relative bg-gradient-to-br from-[#113829] via-[#123C32] to-[#1B6B50] text-white px-4 py-4 sm:px-6 sm:py-5 lg:w-[38%] flex flex-col justify-between overflow-hidden">
-            <div className="pointer-events-none absolute -right-8 -top-8 w-28 h-28 rounded-full bg-[#D5AE62]/15 blur-xl" />
-            <div className="relative flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-white/80 block">
-                  Total Rewards Earned
-                </span>
-                <div className="text-2xl sm:text-3xl font-black text-white tracking-tight tabular-nums mt-1">
-                  ₹{totalRewardsEarned.toLocaleString('en-IN')}
-                </div>
-              </div>
-              <div className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-[#D5AE62]/15 border border-[#D5AE62]/35 flex items-center justify-center shadow-xs">
-                <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-[#D5AE62]" />
+        {/* Top Hero: Total Rewards Earned */}
+        <div className="relative min-w-0">
+          <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-white/80 block">
+            Total Rewards Earned
+          </span>
+          <div className="text-3xl sm:text-4xl font-black text-white tracking-tight tabular-nums mt-1">
+            ₹{totalRewardsEarned.toLocaleString('en-IN')}
+          </div>
+        </div>
+
+        {/* Embedded 3 KPI Mini-Cards Inside the Green Card */}
+        <div className="relative mt-4 sm:mt-5 grid grid-cols-3 gap-2 sm:gap-3">
+
+          {/* Total Referred */}
+          <div className="rounded-xl bg-white/10 border border-white/15 backdrop-blur-xs p-2.5 sm:p-4 flex flex-col justify-between min-w-0 hover:bg-white/[0.13] transition-colors">
+            <div className="flex items-start justify-between gap-1">
+              <span className="text-[10px] sm:text-xs font-semibold leading-tight text-[#CBE7D8]">
+                Total Referred
+              </span>
+              <div className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-md bg-white/10 flex items-center justify-center text-[#CBE7D8]">
+                <Store className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               </div>
             </div>
-            <div className="relative mt-2.5 sm:mt-3 flex items-center gap-1.5 text-[11px] font-medium text-[#D5AE62]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#D5AE62] shrink-0" />
-              <span className="truncate">Sales + Referral bonus</span>
+            <div className="mt-2 sm:mt-2.5">
+              <div className="text-lg sm:text-2xl font-black text-white tabular-nums leading-none">
+                {userRestaurants.length}
+              </div>
+              <div className="text-[10px] sm:text-[11px] text-white/70 mt-1 truncate">
+                {activeCount} active {activeCount === 1 ? 'outlet' : 'outlets'}
+              </div>
             </div>
           </div>
 
-          {/* Secondary Metrics Strip: Total Referred, Active Outlets, Pending Claims */}
-          <div className="grid grid-cols-3 divide-x divide-[#E2E9E3] border-t lg:border-t-0 lg:border-l border-[#E2E9E3] bg-gradient-to-b from-[#F7F5EF]/50 to-[#FFFFFF] lg:flex-1">
-
-            {/* Total Referred */}
-            <div className="px-2.5 py-3 sm:px-5 sm:py-4 lg:py-5 flex flex-col justify-between min-w-0 hover:bg-[#F7F5EF]/60 transition-colors">
-              <div className="flex items-start justify-between gap-1 text-[#78847D]">
-                <span className="text-[10px] sm:text-xs font-semibold leading-tight text-[#78847D]">
-                  Total Referred
-                </span>
-                <div className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-md bg-[#113829]/10 flex items-center justify-center text-[#113829]">
-                  <Store className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                </div>
-              </div>
-              <div className="mt-1.5 sm:mt-2">
-                <div className="text-lg sm:text-2xl font-black text-[#113829] tabular-nums leading-none">
-                  {userRestaurants.length}
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-[#78847D] mt-1 truncate">
-                  {activeCount} active {activeCount === 1 ? 'outlet' : 'outlets'}
-                </div>
+          {/* Active Outlets */}
+          <div className="rounded-xl bg-white/10 border border-white/15 backdrop-blur-xs p-2.5 sm:p-4 flex flex-col justify-between min-w-0 hover:bg-white/[0.13] transition-colors">
+            <div className="flex items-start justify-between gap-1">
+              <span className="text-[10px] sm:text-xs font-semibold leading-tight text-[#CBE7D8]">
+                Active Outlets
+              </span>
+              <div className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-md bg-white/10 flex items-center justify-center text-[#6EE7B7]">
+                <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               </div>
             </div>
-
-            {/* Active Outlets */}
-            <div className="px-2.5 py-3 sm:px-5 sm:py-4 lg:py-5 flex flex-col justify-between min-w-0 hover:bg-[#F7F5EF]/60 transition-colors">
-              <div className="flex items-start justify-between gap-1 text-[#78847D]">
-                <span className="text-[10px] sm:text-xs font-semibold leading-tight text-[#78847D]">
-                  Active Outlets
-                </span>
-                <div className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-md bg-[#21865A]/10 flex items-center justify-center text-[#21865A]">
-                  <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                </div>
+            <div className="mt-2 sm:mt-2.5">
+              <div className="text-lg sm:text-2xl font-black text-[#6EE7B7] tabular-nums leading-none">
+                {activeCount}
               </div>
-              <div className="mt-1.5 sm:mt-2">
-                <div className="text-lg sm:text-2xl font-black text-[#21865A] tabular-nums leading-none">
-                  {activeCount}
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-[#78847D] mt-1 truncate">
-                  Generating rewards
-                </div>
+              <div className="text-[10px] sm:text-[11px] text-[#CBE7D8]/75 mt-1 truncate">
+                Generating rewards
               </div>
             </div>
-
-            {/* Pending Claims */}
-            <div className="px-2.5 py-3 sm:px-5 sm:py-4 lg:py-5 flex flex-col justify-between min-w-0 hover:bg-[#F7F5EF]/60 transition-colors">
-              <div className="flex items-start justify-between gap-1 text-[#78847D]">
-                <span className="text-[10px] sm:text-xs font-semibold leading-tight text-[#78847D]">
-                  Pending Claims
-                </span>
-                <div className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-md bg-[#D99A32]/15 flex items-center justify-center text-[#D99A32]">
-                  <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                </div>
-              </div>
-              <div className="mt-1.5 sm:mt-2">
-                <div className="text-lg sm:text-2xl font-black text-[#D99A32] tabular-nums leading-none truncate">
-                  ₹{pendingClaimsAmount.toLocaleString('en-IN')}
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-[#78847D] mt-1 truncate">
-                  {myPendingClaims.length > 0
-                    ? `${myPendingClaims.length} awaiting approval`
-                    : 'No claims awaiting'}
-                </div>
-              </div>
-            </div>
-
           </div>
+
+          {/* Pending Claims */}
+          <div className="rounded-xl bg-white/10 border border-white/15 backdrop-blur-xs p-2.5 sm:p-4 flex flex-col justify-between min-w-0 hover:bg-white/[0.13] transition-colors">
+            <div className="flex items-start justify-between gap-1">
+              <span className="text-[10px] sm:text-xs font-semibold leading-tight text-[#CBE7D8]">
+                Pending Claims
+              </span>
+              <div className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-md bg-white/10 flex items-center justify-center text-[#D5AE62]">
+                <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              </div>
+            </div>
+            <div className="mt-2 sm:mt-2.5">
+              <div className="text-lg sm:text-2xl font-black text-[#D5AE62] tabular-nums leading-none truncate">
+                ₹{pendingClaimsAmount.toLocaleString('en-IN')}
+              </div>
+              <div className="text-[10px] sm:text-[11px] text-white/70 mt-1 truncate">
+                {myPendingClaims.length > 0
+                  ? `${myPendingClaims.length} awaiting approval`
+                  : 'No claims awaiting'}
+              </div>
+            </div>
+          </div>
+
         </div>
       </div>
 
