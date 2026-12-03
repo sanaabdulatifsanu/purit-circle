@@ -138,7 +138,7 @@ export const MyRestaurants: React.FC = () => {
       {/* Stationary Floating Action Button (Stationary Bottom-Right Corner with Only Plus Icon) */}
       <button
         onClick={() => setIsAddRestaurantModalOpen(true)}
-        className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-40 w-14 h-14 rounded-full bg-[#123C32] text-white shadow-2xl flex items-center justify-center hover:bg-[#1B6B50] active:scale-90 transition-all border-2 border-[#D5AE62] ring-4 ring-[#F7F5EF] focus:outline-none"
+        className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-40 w-14 h-14 rounded-full bg-[#123C32] text-white shadow-2xl flex items-center justify-center hover:bg-[#1B6B50] active:scale-90 transition-all border-2 border-[#D5AE62] ring-4 ring-[#F7F5EF] focus:outline-none"
         aria-label="Add Restaurant"
         title="Add Restaurant"
       >

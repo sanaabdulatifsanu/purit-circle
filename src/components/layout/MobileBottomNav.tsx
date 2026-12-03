@@ -112,7 +112,7 @@ export const MobileBottomNav: React.FC = () => {
       <div
         className={`grid ${
           items.length === 5 ? 'grid-cols-5' : 'grid-cols-6'
-        } w-full max-w-full px-1 py-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] gap-0.5`}
+        } w-full max-w-full px-1.5 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] gap-1`}
       >
         {items.map(item => {
           const Icon = item.icon;
@@ -122,7 +122,7 @@ export const MobileBottomNav: React.FC = () => {
               type="button"
               onClick={item.onSelect}
               aria-current={item.isActive ? 'page' : undefined}
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-xl min-w-0 transition-all cursor-pointer ${
+              className={`relative flex flex-col items-center justify-center gap-1.5 py-2.5 px-1 min-h-[56px] rounded-xl min-w-0 transition-all cursor-pointer ${
                 item.isActive
                   ? 'bg-[#1B6B50] text-white shadow-sm font-semibold'
                   : 'text-[#E2E9E3]/75 hover:text-white hover:bg-[#1B6B50]/40 font-medium'
@@ -130,17 +130,17 @@ export const MobileBottomNav: React.FC = () => {
             >
               <div className="relative">
                 <Icon
-                  className={`w-4 h-4 transition-colors ${
+                  className={`w-[22px] h-[22px] transition-colors ${
                     item.isActive ? 'text-[#D5AE62]' : 'text-current'
                   }`}
                 />
                 {item.badgeCount && item.badgeCount > 0 ? (
-                  <span className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#D9534F] text-white text-[9px] font-bold flex items-center justify-center leading-none">
+                  <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-0.5 rounded-full bg-[#D9534F] text-white text-[10px] font-bold flex items-center justify-center leading-none">
                     {item.badgeCount > 9 ? '9+' : item.badgeCount}
                   </span>
                 ) : null}
               </div>
-              <span className="text-[10px] leading-tight truncate max-w-full tracking-tight">
+              <span className="text-[11px] leading-tight truncate max-w-full tracking-tight">
                 {item.label}
               </span>
             </button>

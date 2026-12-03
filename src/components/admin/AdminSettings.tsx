@@ -265,7 +265,7 @@ export const AdminSettings: React.FC = () => {
       {productToast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-4 right-4 left-4 sm:left-auto sm:max-w-md z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#123C32] text-white shadow-xl border border-[#D5AE62]/60 text-xs font-semibold"
+          className="fixed bottom-24 md:bottom-4 right-4 left-4 sm:left-auto sm:max-w-md z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#123C32] text-white shadow-xl border border-[#D5AE62]/60 text-xs font-semibold"
         >
           <span className="w-6 h-6 rounded-full bg-[#21865A] flex items-center justify-center shrink-0">
             <Check className="w-3.5 h-3.5 text-white" />

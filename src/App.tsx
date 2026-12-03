@@ -133,7 +133,7 @@ const MainLayout: React.FC = () => {
         )}
 
         {/* Dynamic Page Content */}
-        <main className="flex-1 p-3 pb-24 sm:p-6 sm:pb-24 md:pb-6 lg:p-8 max-w-7xl w-full min-w-0 mx-auto overflow-x-hidden">
+        <main className="flex-1 p-3 pb-28 sm:p-6 sm:pb-28 md:pb-6 lg:p-8 max-w-7xl w-full min-w-0 mx-auto overflow-x-hidden">
           {role === 'manager' ? (
             <>
               {managerSubView === 'overview' && <ManagerOverview />}
