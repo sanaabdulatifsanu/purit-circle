@@ -140,86 +140,78 @@ export const ManagerOverview: React.FC = () => {
   return (
     <div className="space-y-4 sm:space-y-6">
       
-      {/* Unified Rewards & KPI Summary Card */}
-      <div className="rounded-2xl bg-[#FFFFFF] border border-[#E2E9E3] shadow-sm overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-stretch">
+      {/* Unified White Side-by-Side KPI Summary Card */}
+      <div className="rounded-2xl bg-white border border-stone-200/80 shadow-sm overflow-hidden max-w-full">
+        <div className="flex flex-row items-stretch">
 
-          {/* Primary Hero Section: Total Rewards Earned */}
-          <div className="relative bg-gradient-to-br from-[#113829] via-[#123C32] to-[#1B6B50] text-white px-4 py-4 sm:px-6 sm:py-5 lg:w-[38%] flex flex-col justify-center overflow-hidden">
-            <div className="pointer-events-none absolute -right-8 -top-8 w-28 h-28 rounded-full bg-[#D5AE62]/15 blur-xl" />
-            <div className="relative min-w-0">
-              <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-white/80 block">
+          {/* Left Section (~42%): Primary Hero — Total Rewards Earned */}
+          <div className="w-[42%] shrink-0 px-3 py-3.5 sm:px-6 sm:py-5 border-r border-stone-200/80 flex flex-col justify-between min-w-0">
+            <div className="flex items-start justify-between gap-1.5 min-w-0">
+              <span className="text-[9.5px] sm:text-[11px] font-bold uppercase tracking-wider text-[#78847D] leading-snug">
                 Total Rewards Earned
               </span>
-              <div className="text-2xl sm:text-3xl font-black text-white tracking-tight tabular-nums mt-1">
+              <div className="w-6 h-6 sm:w-8 sm:h-8 shrink-0 rounded-lg bg-[#D5AE62]/15 border border-[#D5AE62]/30 flex items-center justify-center">
+                <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#D5AE62]" />
+              </div>
+            </div>
+
+            <div className="my-2 sm:my-2.5 min-w-0">
+              <div className="text-2xl sm:text-3xl font-black text-[#113829] tracking-tight tabular-nums leading-none break-all">
                 ₹{totalRewardsEarned.toLocaleString('en-IN')}
               </div>
             </div>
+
+            <div className="text-[10px] sm:text-[11px] text-[#78847D] font-medium leading-tight">
+              Sales + Referral bonus
+            </div>
           </div>
 
-          {/* Secondary Metrics Strip: Total Referred, Active Outlets, Pending Claims */}
-          <div className="grid grid-cols-3 divide-x divide-[#E2E9E3] border-t lg:border-t-0 lg:border-l border-[#E2E9E3] bg-gradient-to-b from-[#F7F5EF]/50 to-[#FFFFFF] lg:flex-1">
+          {/* Right Section (~58%): 3 Stacked Metric Rows */}
+          <div className="w-[58%] flex-1 flex flex-col justify-between divide-y divide-stone-200/80 min-w-0">
 
-            {/* Total Referred */}
-            <div className="px-2.5 py-3 sm:px-5 sm:py-4 lg:py-5 flex flex-col justify-between min-w-0 hover:bg-[#F7F5EF]/60 transition-colors">
-              <div className="flex items-start justify-between gap-1 text-[#78847D]">
-                <span className="text-[10px] sm:text-xs font-semibold leading-tight text-[#78847D]">
-                  Total Referred
-                </span>
-                <div className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-md bg-[#113829]/10 flex items-center justify-center text-[#113829]">
+            {/* Row 1: Total Referred */}
+            <div className="flex-1 px-3 py-2.5 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                <div className="w-5 h-5 sm:w-7 sm:h-7 shrink-0 rounded-md bg-[#113829]/10 flex items-center justify-center text-[#113829]">
                   <Store className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 </div>
+                <span className="text-[11px] sm:text-xs font-semibold text-[#202B27] truncate">
+                  Total Referred
+                </span>
               </div>
-              <div className="mt-1.5 sm:mt-2">
-                <div className="text-lg sm:text-2xl font-black text-[#113829] tabular-nums leading-none">
-                  {userRestaurants.length}
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-[#78847D] mt-1 truncate">
-                  {activeCount} active {activeCount === 1 ? 'outlet' : 'outlets'}
-                </div>
-              </div>
+              <span className="text-sm sm:text-lg font-black text-[#113829] tabular-nums shrink-0">
+                {userRestaurants.length}
+              </span>
             </div>
 
-            {/* Active Outlets */}
-            <div className="px-2.5 py-3 sm:px-5 sm:py-4 lg:py-5 flex flex-col justify-between min-w-0 hover:bg-[#F7F5EF]/60 transition-colors">
-              <div className="flex items-start justify-between gap-1 text-[#78847D]">
-                <span className="text-[10px] sm:text-xs font-semibold leading-tight text-[#78847D]">
-                  Active Outlets
-                </span>
-                <div className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-md bg-[#21865A]/10 flex items-center justify-center text-[#21865A]">
+            {/* Row 2: Active Outlets */}
+            <div className="flex-1 px-3 py-2.5 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                <div className="w-5 h-5 sm:w-7 sm:h-7 shrink-0 rounded-md bg-[#21865A]/10 flex items-center justify-center text-[#21865A]">
                   <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 </div>
+                <span className="text-[11px] sm:text-xs font-semibold text-[#202B27] truncate">
+                  Active Outlets
+                </span>
               </div>
-              <div className="mt-1.5 sm:mt-2">
-                <div className="text-lg sm:text-2xl font-black text-[#21865A] tabular-nums leading-none">
-                  {activeCount}
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-[#78847D] mt-1 truncate">
-                  Generating rewards
-                </div>
-              </div>
+              <span className="text-sm sm:text-lg font-black text-[#21865A] tabular-nums shrink-0">
+                {activeCount}
+              </span>
             </div>
 
-            {/* Pending Claims */}
-            <div className="px-2.5 py-3 sm:px-5 sm:py-4 lg:py-5 flex flex-col justify-between min-w-0 hover:bg-[#F7F5EF]/60 transition-colors">
-              <div className="flex items-start justify-between gap-1 text-[#78847D]">
-                <span className="text-[10px] sm:text-xs font-semibold leading-tight text-[#78847D]">
-                  Pending Claims
-                </span>
-                <div className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-md bg-[#D99A32]/15 flex items-center justify-center text-[#D99A32]">
+            {/* Row 3: Pending Claims */}
+            <div className="flex-1 px-3 py-2.5 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                <div className="w-5 h-5 sm:w-7 sm:h-7 shrink-0 rounded-md bg-[#D99A32]/15 flex items-center justify-center text-[#D99A32]">
                   <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 </div>
+                <span className="text-[11px] sm:text-xs font-semibold text-[#202B27] truncate">
+                  Pending Claims
+                </span>
               </div>
-              <div className="mt-1.5 sm:mt-2">
-                <div className="text-lg sm:text-2xl font-black text-[#D99A32] tabular-nums leading-none truncate">
-                  ₹{pendingClaimsAmount.toLocaleString('en-IN')}
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-[#78847D] mt-1 truncate">
-                  {myPendingClaims.length > 0
-                    ? `${myPendingClaims.length} awaiting approval`
-                    : 'No claims awaiting'}
-                </div>
-              </div>
+              <span className="text-sm sm:text-lg font-black text-[#D99A32] tabular-nums shrink-0">
+                ₹{pendingClaimsAmount.toLocaleString('en-IN')}
+              </span>
             </div>
 
           </div>
