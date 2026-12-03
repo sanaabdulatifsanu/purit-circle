@@ -207,11 +207,15 @@ export const NotificationsView: React.FC = () => {
               const gstNumber = linkedRestaurant?.gstNumber || notif.verificationData?.gstNumber || 'Not Provided';
               const category = linkedRestaurant?.category || notif.verificationData?.category || 'Casual Dining';
               const remarks = linkedRestaurant?.remarks || notif.verificationData?.remarks;
-              const mgrName = linkedRestaurant?.managerName || notif.verificationData?.managerName || 'Manager';
-              const mgrCode = linkedRestaurant?.managerReferralCode || 
-                              notif.verificationData?.managerReferralCode || 
-                              allManagers.find(m => m.id === linkedRestaurant?.managerId)?.referralCode || 
-                              'A1001';
+              const linkedMgr = allManagers.find(
+                m => m.id === (linkedRestaurant?.managerId || notif.downlineManagerId)
+              );
+              const mgrName = linkedMgr?.name || linkedRestaurant?.managerName || notif.verificationData?.managerName || 'Manager';
+              const mgrCode =
+                linkedMgr?.referralCode ||
+                linkedRestaurant?.managerReferralCode ||
+                notif.verificationData?.managerReferralCode ||
+                '—';
 
               const currentStatus = linkedRestaurant?.status || 'pending';
               const isApproved =
@@ -537,8 +541,11 @@ export const NotificationsView: React.FC = () => {
               const isRowBusy = processingId === targetId;
               const isUnread = !notif.isRead;
               const restName = linkedRestaurant?.restaurantName || notif.verificationData?.restaurantName || 'Restaurant';
-              const downlineName = linkedRestaurant?.managerName || notif.verificationData?.managerName || 'Referred Manager';
-              const downlineCode = linkedRestaurant?.managerReferralCode || notif.verificationData?.managerReferralCode || '';
+              const downlineMgr = allManagers.find(
+                m => m.id === (linkedRestaurant?.managerId || notif.downlineManagerId)
+              );
+              const downlineName = downlineMgr?.name || linkedRestaurant?.managerName || notif.verificationData?.managerName || 'Referred Manager';
+              const downlineCode = downlineMgr?.referralCode || linkedRestaurant?.managerReferralCode || notif.verificationData?.managerReferralCode || '';
               const phone = linkedRestaurant?.mobile || notif.verificationData?.phone || '';
               const city = linkedRestaurant?.city || notif.verificationData?.city || '';
 

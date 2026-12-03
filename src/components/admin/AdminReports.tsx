@@ -83,22 +83,25 @@ export const AdminReports: React.FC = () => {
       'Total Rewards Generated (INR)',
       'Submission Date'
     ];
-    const rows = restaurants.map(r => [
-      r.id,
-      r.restaurantName,
-      r.ownerName || r.contactPerson,
-      r.mobile,
-      r.city,
-      r.category,
-      r.managerName,
-      r.managerReferralCode || '1001',
-      r.mappedPurityId || 'Unmapped',
-      r.status,
-      r.monthlySales,
-      r.totalSales,
-      r.totalRewardsGenerated,
-      r.submissionDate
-    ]);
+    const rows = restaurants.map(r => {
+      const mgr = allManagers.find(m => m.id === r.managerId);
+      return [
+        r.id,
+        r.restaurantName,
+        r.ownerName || r.contactPerson,
+        r.mobile,
+        r.city,
+        r.category,
+        mgr?.name || r.managerName,
+        mgr?.referralCode || r.managerReferralCode || '—',
+        r.mappedPurityId || 'Unmapped',
+        r.status,
+        r.monthlySales,
+        r.totalSales,
+        r.totalRewardsGenerated,
+        r.submissionDate
+      ];
+    });
     downloadCSV('Restaurants_Sales_Sync_Report', headers, rows);
   };
 

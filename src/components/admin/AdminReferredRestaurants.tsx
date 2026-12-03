@@ -22,6 +22,7 @@ interface AdminReferredRestaurantsProps {
 export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> = ({ onToggleSidebar }) => {
   const {
     restaurants,
+    allManagers,
     approveRestaurant,
     rejectRestaurant,
     toggleRestaurantStatus
@@ -38,9 +39,19 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
   const [rejectTarget, setRejectTarget] = useState<RestaurantReferral | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
 
+  const getReferringManagerDisplay = (rest: RestaurantReferral) => {
+    const mgr = allManagers.find(m => m.id === rest.managerId);
+    return {
+      name: mgr?.name || rest.managerName || 'Manager',
+      code: mgr?.referralCode || rest.managerReferralCode || '—',
+    };
+  };
+
   const filtered = restaurants.filter(r => {
+    const refMgr = getReferringManagerDisplay(r);
     const matchesSearch = r.restaurantName.toLowerCase().includes(search.toLowerCase()) ||
-      r.managerName.toLowerCase().includes(search.toLowerCase()) ||
+      refMgr.name.toLowerCase().includes(search.toLowerCase()) ||
+      refMgr.code.toLowerCase().includes(search.toLowerCase()) ||
       r.city.toLowerCase().includes(search.toLowerCase()) ||
       (r.mappedPurityId && r.mappedPurityId.toLowerCase().includes(search.toLowerCase()));
     const matchesTab = tabFilter === 'all' ||
@@ -177,10 +188,17 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                   </td>
 
                   <td className="py-3 px-4">
-                    <span className="font-semibold text-[#123C32] block">{rest.managerName}</span>
-                    <span className="text-[10px] font-mono text-[#1B6B50] font-semibold bg-[#1B6B50]/10 px-1.5 py-0.5 rounded">
-                      Code: {rest.managerReferralCode || 'A1001'}
-                    </span>
+                    {(() => {
+                      const refMgr = getReferringManagerDisplay(rest);
+                      return (
+                        <>
+                          <span className="font-semibold text-[#123C32] block">{refMgr.name}</span>
+                          <span className="text-[10px] font-mono text-[#1B6B50] font-semibold bg-[#1B6B50]/10 px-1.5 py-0.5 rounded">
+                            Code: {refMgr.code}
+                          </span>
+                        </>
+                      );
+                    })()}
                   </td>
 
                   <td className="py-3 px-4">

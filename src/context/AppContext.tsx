@@ -344,30 +344,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     managerId: string,
     explicitName?: string | null,
     explicitCode?: string | null,
-    gstin?: string | null
+    gstin?: string | null,
+    managersList: Manager[] = allManagers
   ): { name: string; referralCode: string } => {
-    if (explicitName) {
-      return { name: explicitName, referralCode: explicitCode || 'A1001' };
+    const mgr =
+      managersList.find(m => m.id === managerId) ||
+      (managerId === currentManager.id ? currentManager : undefined);
+
+    // Always prefer the canonical referral_code from circle_managers (matching Manager Management)
+    if (mgr?.referralCode) {
+      return {
+        name: mgr.name || explicitName || 'Manager',
+        referralCode: mgr.referralCode,
+      };
     }
+
+    let parsedName = explicitName || '';
+    let parsedCode = explicitCode || '';
     if (gstin && gstin.includes('MGR:')) {
       const parts = gstin.split('MGR:')[1]?.split(':') || [];
-      if (parts[0]) {
-        return { name: parts[0], referralCode: parts[1] || explicitCode || 'A1001' };
-      }
+      if (!parsedName && parts[0]) parsedName = parts[0];
+      if (!parsedCode && parts[1]) parsedCode = parts[1];
     }
-    const mgr = allManagers.find(m => m.id === managerId);
-    if (mgr?.name) {
-      return { name: mgr.name, referralCode: mgr.referralCode || 'A1001' };
+
+    if (mgr?.name || parsedName) {
+      return {
+        name: mgr?.name || parsedName,
+        referralCode: parsedCode || '—',
+      };
     }
-    if (managerId === currentManager.id && currentManager.name) {
-      return { name: currentManager.name, referralCode: currentManager.referralCode || 'A1001' };
-    }
-    return { name: 'Manager', referralCode: explicitCode || 'A1001' };
+
+    return { name: 'Manager', referralCode: parsedCode || '—' };
   };
 
   const mapRequestsAndCustomers = (
     requestsData: any[],
-    customersData: any[]
+    customersData: any[],
+    managersList: Manager[] = allManagers
   ): RestaurantReferral[] => {
     const validCustomers = customersData.filter(
       (c: any) => c.route !== 'manager_account' && c.shopName !== '[MANAGER_CREDENTIALS]'
@@ -404,7 +417,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         req.manager_id,
         req.manager_name,
         req.manager_referral_code,
-        linkedCustomer?.gstin
+        linkedCustomer?.gstin,
+        managersList
       );
 
       const puritIdFromGstin = linkedCustomer?.gstin?.match(/PUR-[A-Z0-9-]+/)?.[0];
@@ -473,7 +487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const totalSales = 0;
       const totalRewardsGenerated = 0;
 
-      const mgr = resolveManagerIdentity(c.circle_manager_id, null, null, c.gstin);
+      const mgr = resolveManagerIdentity(c.circle_manager_id, null, null, c.gstin, managersList);
       const ts = extractTimestampFromId(c.id, c.created_at);
       const dateStr = ts > 0
         ? new Date(ts).toISOString().split('T')[0]
@@ -770,6 +784,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const match = mapped.find(r => r.id === n.restaurantId);
         if (!match) return n;
 
+        const refreshedVData = n.verificationData
+          ? {
+              ...n.verificationData,
+              managerName: match.managerName || n.verificationData.managerName,
+              managerReferralCode: match.managerReferralCode || n.verificationData.managerReferralCode,
+            }
+          : n.verificationData;
+
         if (n.recipientRole === 'admin') {
           if (match.status === 'active' || match.status === 'approved') {
             return {
@@ -779,6 +801,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               forwardedByReferrer: match.forwardedByReferrer ?? n.forwardedByReferrer,
               referralBonusCredited: match.referralBonusCredited ?? n.referralBonusCredited,
               referralBonusAmount: match.referralBonusAmount ?? n.referralBonusAmount,
+              verificationData: refreshedVData,
               type: 'success' as const,
               timestamp: 'Approved & Converted',
             };
@@ -788,6 +811,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...n,
               isRead: true,
               status: 'rejected' as const,
+              verificationData: refreshedVData,
               type: 'error' as const,
               timestamp: 'Rejected',
             };
@@ -800,11 +824,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               referrerManagerName: match.referrerManagerName || n.referrerManagerName,
               referrerReferralCode: match.referrerReferralCode || n.referrerReferralCode,
               downlineManagerId: match.managerId,
+              verificationData: refreshedVData,
               title: 'Forwarded Referral Verification Request',
               message: `${match.referrerManagerName || 'Referring Manager'} verified and forwarded ${match.managerName}'s restaurant "${match.restaurantName}" (${match.mobile || 'No phone'}) for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`,
               timestamp: 'Forwarded to Admin',
             };
           }
+          return {
+            ...n,
+            verificationData: refreshedVData,
+          };
         }
 
         if (n.recipientRole === 'manager' && n.kind === 'referral_restaurant_added') {
@@ -813,6 +842,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             forwardedByReferrer: Boolean(match.forwardedByReferrer),
             referralBonusCredited: Boolean(match.referralBonusCredited),
             referralBonusAmount: match.referralBonusAmount || bonusAmt,
+            verificationData: refreshedVData,
+            message: `${match.managerName} (${match.managerReferralCode || 'Code'}) has added a new restaurant: ${match.restaurantName}.`,
             status:
               match.status === 'active' || match.status === 'approved'
                 ? ('approved' as const)
@@ -863,7 +894,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               category: r.category,
               remarks: r.remarks,
               managerName: r.managerName || 'Manager',
-              managerReferralCode: r.managerReferralCode || 'A1001',
+              managerReferralCode: r.managerReferralCode || '—',
             },
           });
         }
@@ -917,7 +948,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 category: r.category,
                 remarks: r.remarks,
                 managerName: r.managerName || 'Manager',
-                managerReferralCode: r.managerReferralCode || 'A1001',
+                managerReferralCode: r.managerReferralCode || '—',
               },
             });
           }
@@ -1032,7 +1063,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Fetch all restaurant requests (pending/rejected/approved) & official Purit customers (for Admin)
-  const fetchAllRestaurants = async () => {
+  const fetchAllRestaurants = async (managersOverride?: Manager[]) => {
     try {
       if (typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true') {
         const { data: currentSession } = await supabase.auth.getSession();
@@ -1044,7 +1075,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
-      const [reqRes, custRes] = await Promise.all([
+      let managersSource: Manager[] =
+        managersOverride && managersOverride.length > 0 ? managersOverride : allManagers;
+
+      const [reqRes, custRes, cmFallbackRes] = await Promise.all([
         supabase
           .from('circle_restaurant_requests')
           .select('*')
@@ -1053,7 +1087,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .from('customers')
           .select('*')
           .not('circle_manager_id', 'is', null),
+        managersSource.length === 0
+          ? supabase
+              .from('circle_managers')
+              .select('id, name, phone, referral_code, referred_by')
+          : Promise.resolve({ data: null, error: null }),
       ]);
+
+      if (managersSource.length === 0 && cmFallbackRes?.data && cmFallbackRes.data.length > 0) {
+        managersSource = cmFallbackRes.data.map((m: any) => ({
+          ...EMPTY_MANAGER,
+          id: m.id,
+          name: m.name || 'Manager',
+          mobile: m.phone || '',
+          referralCode: m.referral_code || '',
+          referredByCode: m.referred_by || undefined,
+        }));
+      }
 
       if (reqRes.error) {
         console.error('Error fetching circle_restaurant_requests from Supabase:', reqRes.error);
@@ -1064,7 +1114,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const reqData = reqRes.data || [];
       const custData = custRes.data || [];
-      const mapped = mapRequestsAndCustomers(reqData, custData);
+      const mapped = mapRequestsAndCustomers(reqData, custData, managersSource);
       const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(reqData, custData, mapped);
 
       setRestaurants(restaurantsWithSales);
@@ -1093,7 +1143,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resolvedCode
           ? supabase
               .from('circle_managers')
-              .select('id')
+              .select('id, name, referral_code')
               .ilike('referred_by', resolvedCode)
           : Promise.resolve({ data: null, error: null }),
       ]);
@@ -1114,6 +1164,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       });
 
+      const managersForMap: Manager[] = [...allManagers];
+      if (activeMgrOverride?.id) {
+        const idx = managersForMap.findIndex(m => m.id === activeMgrOverride.id);
+        if (idx >= 0) managersForMap[idx] = activeMgrOverride;
+        else managersForMap.unshift(activeMgrOverride);
+      }
+      (downlineRes.data || []).forEach((d: any) => {
+        if (d?.id && !managersForMap.some(m => m.id === d.id)) {
+          managersForMap.push({
+            ...EMPTY_MANAGER,
+            id: d.id,
+            name: d.name || 'Manager',
+            referralCode: d.referral_code || '',
+          });
+        }
+      });
+
       const allReqData = reqRes.data || [];
       const scopedReqData = allReqData.filter(
         (req: any) =>
@@ -1122,7 +1189,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           downlineIds.has(req.manager_id)
       );
       const custData = custRes.data || [];
-      const mapped = mapRequestsAndCustomers(scopedReqData, custData);
+      const mapped = mapRequestsAndCustomers(scopedReqData, custData, managersForMap);
       const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(scopedReqData, custData, mapped);
 
       setRestaurants(prev => {
@@ -1380,7 +1447,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Fetch all registered managers from public.circle_managers, and recover passwords via Admin RPC
-  const fetchAllCircleManagers = async () => {
+  const fetchAllCircleManagers = async (): Promise<Manager[]> => {
     try {
       const isAdminLocal =
         typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true';
@@ -1399,7 +1466,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       if (!activeSession && !isAdminLocal) {
-        return;
+        return [];
       }
 
       const isAdminSession = isAdminLocal && activeSession?.user?.email === 'admin_sys_circle@puritcircle.com';
@@ -1538,7 +1605,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
-      const mappedRestaurants = mapRequestsAndCustomers(reqData, custData);
+      const mappedRestaurants = mapRequestsAndCustomers(reqData, custData, mapped);
       const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(
         reqData,
         custData,
@@ -1558,8 +1625,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       setAllManagers(mapped);
+      return mapped;
     } catch (err) {
       console.error('Exception fetching all circle managers:', err);
+      return [];
     }
   };
 
@@ -1616,8 +1685,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (allowInitialAdmin) {
-      fetchAllCircleManagers().then(() => {
-        fetchAllRestaurants();
+      fetchAllCircleManagers().then((mgrs) => {
+        fetchAllRestaurants(mgrs);
       });
     }
 
@@ -1649,8 +1718,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         await loadManagerProfile(session.user.id, session.user);
-        fetchAllCircleManagers().then(() => {
-          fetchAllRestaurants();
+        fetchAllCircleManagers().then((mgrs) => {
+          fetchAllRestaurants(mgrs);
         });
       } else if (allowInitialAdmin) {
         setRole('admin');
@@ -1868,6 +1937,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
+      // Resolve authoritative manager name & referral_code from public.circle_managers
+      let actualManagerName = currentManager.name || 'Manager';
+      let actualManagerCode = (
+        allManagers.find(m => m.id === currentManager.id)?.referralCode ||
+        currentManager.referralCode ||
+        ''
+      ).trim();
+
+      if (currentManager.id) {
+        const { data: ownMgrRow } = await supabase
+          .from('circle_managers')
+          .select('name, referral_code')
+          .eq('id', currentManager.id)
+          .maybeSingle();
+        if (ownMgrRow?.referral_code) {
+          actualManagerCode = ownMgrRow.referral_code.trim();
+        }
+        if (ownMgrRow?.name) {
+          actualManagerName = ownMgrRow.name.trim();
+        }
+      }
+
       const basePayload = {
         id: generatedId,
         name: restaurantName,
@@ -1885,8 +1976,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         gst_number: data.gstNumber?.trim() || null,
         category: data.category || 'Casual Dining',
         remarks: data.remarks?.trim() || null,
-        manager_name: currentManager.name || 'Manager',
-        manager_referral_code: currentManager.referralCode || 'A1001',
+        manager_name: actualManagerName,
+        manager_referral_code: actualManagerCode || null,
       };
 
       let { error } = await supabase
@@ -1923,7 +2014,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           managerId: referrerMgrId,
           kind: 'referral_restaurant_added',
           title: 'Referred Manager Added a Restaurant',
-          message: `${currentManager.name} (${currentManager.referralCode}) has added a new restaurant: ${restaurantName}.`,
+          message: `${actualManagerName} (${actualManagerCode || 'Code'}) has added a new restaurant: ${restaurantName}.`,
           type: 'info',
           timestamp: 'Just now',
           isRead: false,
@@ -1947,8 +2038,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             gstNumber: data.gstNumber || undefined,
             category: data.category || 'Casual Dining',
             remarks: data.remarks || undefined,
-            managerName: currentManager.name,
-            managerReferralCode: currentManager.referralCode,
+            managerName: actualManagerName,
+            managerReferralCode: actualManagerCode,
           },
         };
         setNotifications(prev => [referrerAlert, ...prev]);
@@ -1960,7 +2051,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recipientRole: 'admin',
         kind: 'verification',
         title: 'Restaurant Verification Request',
-        message: `${currentManager.name} submitted "${restaurantName}" (${phone}) for verification.`,
+        message: `${actualManagerName} submitted "${restaurantName}" (${phone}) for verification.`,
         type: 'warning',
         timestamp: 'Just now',
         isRead: false,
@@ -1983,8 +2074,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           gstNumber: data.gstNumber || undefined,
           category: data.category || 'Casual Dining',
           remarks: data.remarks || undefined,
-          managerName: currentManager.name,
-          managerReferralCode: currentManager.referralCode,
+          managerName: actualManagerName,
+          managerReferralCode: actualManagerCode,
         },
       };
 
@@ -2110,7 +2201,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               category: target.category,
               remarks: target.remarks,
               managerName: target.managerName,
-              managerReferralCode: target.managerReferralCode || 'A1001',
+              managerReferralCode:
+                allManagers.find(m => m.id === target.managerId)?.referralCode ||
+                target.managerReferralCode ||
+                '—',
             },
           });
         }
@@ -2469,8 +2563,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       // Fetch all customer submissions across managers and circle managers for Admin
-      await fetchAllCircleManagers();
-      await fetchAllRestaurants();
+      const mgrs = await fetchAllCircleManagers();
+      await fetchAllRestaurants(mgrs);
       return { success: true, message: 'Admin authentication successful!' };
     }
     return { success: false, message: 'Invalid Admin Access Code. Enter the active admin passcode to unlock.' };
@@ -2518,8 +2612,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       target?.managerId ||
       allManagers.find(m => m.name === vData?.managerName || m.referralCode === vData?.managerReferralCode)?.id ||
       currentManager.id;
-    const managerName = target?.managerName || vData?.managerName || currentManager.name || 'Manager';
-    const managerCode = target?.managerReferralCode || vData?.managerReferralCode || currentManager.referralCode || 'A1001';
+    const linkedManager = allManagers.find(m => m.id === managerId);
+    const managerName = linkedManager?.name || target?.managerName || vData?.managerName || currentManager.name || 'Manager';
+    const managerCode =
+      linkedManager?.referralCode ||
+      target?.managerReferralCode ||
+      vData?.managerReferralCode ||
+      (managerId === currentManager.id ? currentManager.referralCode : '') ||
+      '—';
     const addressParts = [
       target?.address || vData?.address,
       target?.city || vData?.city,
