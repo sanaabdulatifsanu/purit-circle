@@ -375,10 +375,109 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { name: 'Manager', referralCode: parsedCode || '—' };
   };
 
+  const isErpCustomerActive = (customerRow: any): boolean => {
+    if (!customerRow) return false;
+    const routeVal = String(customerRow.route ?? '').trim().toLowerCase();
+    const statusVal = String(customerRow.status ?? '').trim().toLowerCase();
+    if (['rejected', 'inactive', 'deactivated', 'deleted'].includes(routeVal)) return false;
+    if (['inactive', 'deactivated', 'deleted'].includes(statusVal)) return false;
+    if (customerRow.is_active === false || customerRow.isActive === false || customerRow.active === false) {
+      return false;
+    }
+    if (customerRow.deleted_at || customerRow.deletedAt || customerRow.is_deleted === true || customerRow.isDeleted === true) {
+      return false;
+    }
+    return true;
+  };
+
+  const findMatchingErpCustomer = (req: any, validCustomers: any[]): any | undefined => {
+    const reqPurityCode = String(
+      req.purity_customer_id || localStorage.getItem(`purit_converted_customer_${req.id}`) || ''
+    )
+      .trim()
+      .toUpperCase();
+    const reqPhone = normalizePhoneNumber(req.phone || '');
+
+    return validCustomers.find((c: any) => {
+      if ((req.customer_id && c.id === req.customer_id) || c.id === req.id) return true;
+      if (reqPurityCode) {
+        if (c.id === reqPurityCode) return true;
+        if (String(c.orgId || '').trim().toUpperCase() === reqPurityCode) return true;
+        if (String(c.gstin || '').toUpperCase().includes(reqPurityCode)) return true;
+      }
+      if (reqPhone.length === 10) {
+        const custPhone = normalizePhoneNumber(c.phone || '');
+        if (custPhone === reqPhone) return true;
+      }
+      return false;
+    });
+  };
+
+  const fetchErpPresenceMap = async (
+    requestsData: any[],
+    custError: any
+  ): Promise<{ erpActiveMap: Map<string, boolean>; hasErpSnapshot: boolean }> => {
+    const erpActiveMap = new Map<string, boolean>();
+    const targetIds = requestsData
+      .filter((r: any) => ['approved', 'active', 'deactivated'].includes(String(r.status || '').toLowerCase()))
+      .map((r: any) => r.id)
+      .filter(Boolean);
+
+    if (targetIds.length > 0) {
+      try {
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc('get_erp_active_customers_for_requests', {
+          request_ids: targetIds,
+        });
+        if (!rpcErr && Array.isArray(rpcRows)) {
+          rpcRows.forEach((row: { request_id?: string; erp_active?: boolean }) => {
+            if (row?.request_id) {
+              erpActiveMap.set(row.request_id, Boolean(row.erp_active));
+            }
+          });
+          return { erpActiveMap, hasErpSnapshot: true };
+        }
+      } catch {
+        // Fallback to direct public.customers cross-check when RPC is not yet deployed
+      }
+    }
+
+    return { erpActiveMap, hasErpSnapshot: !custError };
+  };
+
+  const persistDeactivatedRequestsIfAdmin = async (
+    requestsData: any[],
+    mappedRestaurants: RestaurantReferral[]
+  ) => {
+    const isAdminLocal =
+      typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true';
+    if (!isAdminLocal) return;
+
+    const toDeactivate = mappedRestaurants
+      .filter(r => {
+        if (r.status !== 'deactivated') return false;
+        const raw = requestsData.find((req: any) => req.id === r.id);
+        const rawStatus = String(raw?.status || '').toLowerCase();
+        return rawStatus === 'approved' || rawStatus === 'active';
+      })
+      .map(r => r.id);
+
+    if (toDeactivate.length > 0) {
+      await supabase
+        .from('circle_restaurant_requests')
+        .update({ status: 'deactivated' })
+        .in('id', toDeactivate);
+    }
+  };
+
   const mapRequestsAndCustomers = (
     requestsData: any[],
     customersData: any[],
-    managersList: Manager[] = allManagers
+    managersList: Manager[] = allManagers,
+    erpOptions?: {
+      erpActiveMap?: Map<string, boolean>;
+      hasErpSnapshot?: boolean;
+      scopeManagerIds?: Set<string>;
+    }
   ): RestaurantReferral[] => {
     const validCustomers = customersData.filter(
       (c: any) => c.route !== 'manager_account' && c.shopName !== '[MANAGER_CREDENTIALS]'
@@ -392,20 +491,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     requestsData.forEach((req: any) => {
       const linkedCustomer =
         (req.customer_id ? customersById.get(req.customer_id) : undefined) ||
-        customersById.get(req.id);
+        customersById.get(req.id) ||
+        findMatchingErpCustomer(req, validCustomers);
 
       if (linkedCustomer) {
         matchedCustomerIds.add(linkedCustomer.id);
       }
 
       const statusRaw = String(req.status || 'pending').toLowerCase();
-      const isApproved = statusRaw === 'approved' || statusRaw === 'active';
       const isRejected = statusRaw === 'rejected';
-      const currentStatus: RestaurantStatus = isApproved
-        ? 'active'
-        : isRejected
-          ? 'rejected'
-          : 'pending';
+      const isDbDeactivated = statusRaw === 'deactivated';
+      const isDbApproved = statusRaw === 'approved' || statusRaw === 'active';
+
+      const erpMapEntry = erpOptions?.erpActiveMap?.has(req.id)
+        ? erpOptions.erpActiveMap.get(req.id)
+        : undefined;
+      const hasLinkedActiveCustomer =
+        erpMapEntry !== undefined
+          ? erpMapEntry
+          : Boolean(linkedCustomer && isErpCustomerActive(linkedCustomer));
+
+      let currentStatus: RestaurantStatus;
+      if (isRejected) {
+        currentStatus = 'rejected';
+      } else if (isDbDeactivated) {
+        currentStatus = erpOptions?.hasErpSnapshot && hasLinkedActiveCustomer ? 'active' : 'deactivated';
+      } else if (isDbApproved) {
+        if (erpOptions?.hasErpSnapshot && !hasLinkedActiveCustomer) {
+          currentStatus = 'deactivated';
+          try {
+            localStorage.setItem(`purit_restaurant_status_${req.id}`, 'deactivated');
+          } catch {
+            // Ignore storage errors
+          }
+        } else {
+          currentStatus = 'active';
+        }
+      } else {
+        currentStatus = 'pending';
+      }
+
+      const isMappedOrApproved = currentStatus === 'active' || currentStatus === 'deactivated';
 
       const monthlySales = 0;
       const totalSales = 0;
@@ -464,22 +590,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         referralBonusCredited: Boolean(req.referral_bonus_credited),
         referralBonusAmount: Number(req.referral_bonus_amount) || 0,
         submissionDate: dateStr,
-        mappedPurityId: isApproved ? resolvedPurityId : undefined,
+        mappedPurityId: isMappedOrApproved ? resolvedPurityId : undefined,
       });
     });
 
     // Include any pre-existing Purit customers directly in public.customers not linked to a request row
     validCustomers.forEach((c: any) => {
       if (matchedCustomerIds.has(c.id)) return;
+      if (erpOptions?.scopeManagerIds && !erpOptions.scopeManagerIds.has(c.circle_manager_id)) return;
+      if (!c.circle_manager_id && !c.gstin?.includes('MGR:')) return;
+
       const savedStatus = localStorage.getItem(`purit_restaurant_status_${c.id}`);
       const puritIdFromGstin = c.gstin?.match(/PUR-[A-Z0-9-]+/)?.[0];
       const savedPuritId = localStorage.getItem(`purit_converted_customer_${c.id}`);
       const resolvedPurityId = puritIdFromGstin || savedPuritId || (c.orgId?.startsWith('PUR-') ? c.orgId : undefined);
 
+      const isErpActive = isErpCustomerActive(c);
       const isRejected = c.route === 'rejected' || savedStatus === 'rejected';
       const isPending = c.route === 'pending' && !resolvedPurityId && savedStatus !== 'active';
-      const isApproved = !isRejected && !isPending;
-      const currentStatus: RestaurantStatus = isApproved ? 'active' : isRejected ? 'rejected' : 'pending';
+      const currentStatus: RestaurantStatus = !isErpActive
+        ? 'deactivated'
+        : isRejected
+          ? 'rejected'
+          : isPending
+            ? 'pending'
+            : 'active';
+      const isMappedOrApproved = currentStatus === 'active' || currentStatus === 'deactivated';
 
       const monthlySales = 0;
       const totalSales = 0;
@@ -514,7 +650,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         totalUnitsSold: 0,
         customerId: c.id,
         submissionDate: dateStr,
-        mappedPurityId: isApproved ? resolvedPurityId : undefined,
+        mappedPurityId: isMappedOrApproved ? resolvedPurityId : undefined,
       });
     });
 
@@ -804,14 +940,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               timestamp: 'Approved & Converted',
             };
           }
-          if (match.status === 'rejected') {
+          if (match.status === 'rejected' || match.status === 'deactivated') {
             return {
               ...n,
               isRead: true,
               status: 'rejected' as const,
               verificationData: refreshedVData,
               type: 'error' as const,
-              timestamp: 'Rejected',
+              timestamp: match.status === 'deactivated' ? 'Deactivated in ERP' : 'Rejected',
             };
           }
           if (match.forwardedByReferrer && !n.forwardedByReferrer) {
@@ -1083,8 +1219,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .order('created_at', { ascending: false }),
         supabase
           .from('customers')
-          .select('*')
-          .not('circle_manager_id', 'is', null),
+          .select('*'),
         managersSource.length === 0
           ? supabase
               .from('circle_managers')
@@ -1112,7 +1247,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const reqData = reqRes.data || [];
       const custData = custRes.data || [];
-      const mapped = mapRequestsAndCustomers(reqData, custData, managersSource);
+      const { erpActiveMap, hasErpSnapshot } = await fetchErpPresenceMap(reqData, custRes.error);
+      const mapped = mapRequestsAndCustomers(reqData, custData, managersSource, {
+        erpActiveMap,
+        hasErpSnapshot,
+      });
+      await persistDeactivatedRequestsIfAdmin(reqData, mapped);
       const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(reqData, custData, mapped);
 
       setRestaurants(restaurantsWithSales);
@@ -1136,8 +1276,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .order('created_at', { ascending: false }),
         supabase
           .from('customers')
-          .select('*')
-          .eq('circle_manager_id', managerId),
+          .select('*'),
         resolvedCode
           ? supabase
               .from('circle_managers')
@@ -1187,8 +1326,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           downlineIds.has(req.manager_id)
       );
       const custData = custRes.data || [];
-      const mapped = mapRequestsAndCustomers(scopedReqData, custData, managersForMap);
-      const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(scopedReqData, custData, mapped);
+      const scopeManagerIds = new Set<string>([managerId, ...downlineIds]);
+      const { erpActiveMap, hasErpSnapshot } = await fetchErpPresenceMap(scopedReqData, custRes.error);
+      const mapped = mapRequestsAndCustomers(scopedReqData, custData, managersForMap, {
+        erpActiveMap,
+        hasErpSnapshot,
+        scopeManagerIds,
+      });
+      const scopedCustData = custData.filter(
+        (c: any) => scopeManagerIds.has(c.circle_manager_id) || mapped.some(r => r.customerId === c.id)
+      );
+      const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(scopedReqData, scopedCustData, mapped);
 
       setRestaurants(prev => {
         const others = prev.filter(
@@ -1554,8 +1702,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const [custRes, reqRes] = await Promise.all([
         supabase
           .from('customers')
-          .select('id, circle_manager_id, phone, gstin, name, shopName, email, address, balance, route, orgId')
-          .not('circle_manager_id', 'is', null),
+          .select('id, circle_manager_id, phone, gstin, name, shopName, email, address, balance, route, orgId'),
         supabase
           .from('circle_restaurant_requests')
           .select('*')
@@ -1603,7 +1750,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
-      const mappedRestaurants = mapRequestsAndCustomers(reqData, custData, mapped);
+      const { erpActiveMap, hasErpSnapshot } = await fetchErpPresenceMap(reqData, custRes.error);
+      const mappedRestaurants = mapRequestsAndCustomers(reqData, custData, mapped, {
+        erpActiveMap,
+        hasErpSnapshot,
+      });
       const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(
         reqData,
         custData,

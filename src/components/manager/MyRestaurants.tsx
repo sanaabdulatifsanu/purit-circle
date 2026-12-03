@@ -160,6 +160,7 @@ export const MyRestaurants: React.FC = () => {
             >
               <option value="all">All Statuses ({myRestaurants.length})</option>
               <option value="active">Active</option>
+              <option value="deactivated">Deactivated</option>
               <option value="pending">Pending Review</option>
               <option value="inactive">Inactive</option>
               <option value="rejected">Rejected</option>

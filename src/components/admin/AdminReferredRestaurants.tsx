@@ -56,7 +56,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
       (r.mappedPurityId && r.mappedPurityId.toLowerCase().includes(search.toLowerCase()));
     const matchesTab = tabFilter === 'all' ||
       (tabFilter === 'pending' && r.status === 'pending') ||
-      (tabFilter === 'approved' && (r.status === 'active' || r.status === 'inactive')) ||
+      (tabFilter === 'approved' && (r.status === 'active' || r.status === 'inactive' || r.status === 'deactivated')) ||
       (tabFilter === 'rejected' && r.status === 'rejected');
     return matchesSearch && matchesTab;
   }).sort((a, b) => {

@@ -1,7 +1,7 @@
 import React from 'react';
 
 interface BadgeProps {
-  status: 'active' | 'inactive' | 'pending' | 'approved' | 'rejected' | 'processing' | 'completed' | 'synced' | string;
+  status: 'active' | 'inactive' | 'deactivated' | 'pending' | 'approved' | 'rejected' | 'processing' | 'completed' | 'synced' | string;
   size?: 'sm' | 'md';
 }
 
@@ -14,7 +14,7 @@ export const Badge: React.FC<BadgeProps> = ({ status, size = 'md' }) => {
     styles = 'bg-[#21865A]/10 text-[#21865A] border-[#21865A]/30';
   } else if (normalized === 'pending' || normalized === 'processing') {
     styles = 'bg-[#D99A32]/10 text-[#D99A32] border-[#D99A32]/30';
-  } else if (normalized === 'inactive' || normalized === 'rejected' || normalized === 'error') {
+  } else if (normalized === 'deactivated' || normalized === 'inactive' || normalized === 'rejected' || normalized === 'error') {
     styles = 'bg-[#D9534F]/10 text-[#D9534F] border-[#D9534F]/30';
   } else if (normalized === 'gold' || normalized === 'premium') {
     styles = 'bg-[#D5AE62]/15 text-[#123C32] border-[#D5AE62]/40 font-semibold';
@@ -27,7 +27,7 @@ export const Badge: React.FC<BadgeProps> = ({ status, size = 'md' }) => {
       <span className={`w-1.5 h-1.5 rounded-full ${
         normalized === 'active' || normalized === 'approved' || normalized === 'completed' ? 'bg-[#21865A]' :
         normalized === 'pending' || normalized === 'processing' ? 'bg-[#D99A32]' :
-        normalized === 'inactive' || normalized === 'rejected' ? 'bg-[#D9534F]' : 'bg-[#D5AE62]'
+        normalized === 'deactivated' || normalized === 'inactive' || normalized === 'rejected' ? 'bg-[#D9534F]' : 'bg-[#D5AE62]'
       }`} />
       <span className="capitalize">{status}</span>
     </span>

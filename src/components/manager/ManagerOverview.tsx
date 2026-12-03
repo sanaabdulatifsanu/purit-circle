@@ -49,13 +49,22 @@ export const ManagerOverview: React.FC = () => {
       id: r.id,
       kind: 'restaurant' as const,
       name: r.restaurantName,
-      subtext: `${r.city || 'Kochi'} • ${r.status === 'active' ? (r.mappedPurityId || 'Mapped') : 'Pending Admin Verification'}`,
+      subtext:
+        r.status === 'active'
+          ? `${r.city || 'Kochi'} • ${r.mappedPurityId || 'Mapped'}`
+          : r.status === 'deactivated'
+            ? `${r.city || 'Kochi'} • ${r.mappedPurityId ? `${r.mappedPurityId} • ` : ''}Deactivated in Purit ERP`
+            : r.status === 'rejected'
+              ? `${r.city || 'Kochi'} • Application Rejected`
+              : `${r.city || 'Kochi'} • Pending Admin Verification`,
       status: r.status,
       salesText: r.status === 'active'
         ? (liveSalesVal > 0 ? `₹${liveSalesVal.toLocaleString('en-IN')}` : '₹0')
-        : r.status === 'pending'
-          ? 'Pending Admin Approval'
-          : 'Application Rejected',
+        : r.status === 'deactivated'
+          ? 'Deactivated in Purit ERP'
+          : r.status === 'pending'
+            ? 'Pending Admin Approval'
+            : 'Application Rejected',
       pointsText: r.status === 'active' && liveSalesVal > 0
         ? `+${Math.round(liveSalesVal * 0.1).toLocaleString('en-IN')} pts`
         : '0 pts',
@@ -343,6 +352,10 @@ export const ManagerOverview: React.FC = () => {
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30">
                             <span className="w-1.5 h-1.5 rounded-full bg-[#D99A32]" /> Pending Approval
                           </span>
+                        ) : item.status === 'deactivated' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/30">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#D9534F]" /> Deactivated
+                          </span>
                         ) : item.status === 'rejected' ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/20">
                             <span className="w-1.5 h-1.5 rounded-full bg-[#D9534F]" /> Rejected
@@ -420,6 +433,11 @@ export const ManagerOverview: React.FC = () => {
                               <span className="w-1.5 h-1.5 rounded-full bg-[#D99A32]"></span>
                               Pending Approval
                             </span>
+                          ) : item.status === 'deactivated' ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/30">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#D9534F]"></span>
+                              Deactivated
+                            </span>
                           ) : item.status === 'rejected' ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/20">
                               <span className="w-1.5 h-1.5 rounded-full bg-[#D9534F]"></span>
@@ -477,7 +495,11 @@ export const ManagerOverview: React.FC = () => {
                             <div>
                               <span className="text-[#78847D] font-semibold text-xs">0 pts</span>
                               <span className="text-[10px] text-[#D9534F] block">
-                                {item.status === 'rejected' ? 'Rejected' : 'Inactive (no points)'}
+                                {item.status === 'deactivated'
+                                  ? 'Deactivated in Purit ERP'
+                                  : item.status === 'rejected'
+                                    ? 'Rejected'
+                                    : 'Inactive (no points)'}
                               </span>
                             </div>
                           )

@@ -49,7 +49,7 @@ export interface Manager {
   referralBonusEarned?: number;
 }
 
-export type RestaurantStatus = 'pending' | 'approved' | 'rejected' | 'active' | 'inactive';
+export type RestaurantStatus = 'pending' | 'approved' | 'rejected' | 'active' | 'inactive' | 'deactivated';
 
 export interface RestaurantReferral {
   id: string;
