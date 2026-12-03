@@ -5,8 +5,11 @@ import {
   Menu,
   Copy,
   Check,
-  Phone
+  Phone,
+  Download,
+  X
 } from 'lucide-react';
+import { usePwaInstall } from '../../hooks/usePwaInstall';
 
 interface HeaderProps {
   onToggleSidebar?: () => void;
@@ -63,6 +66,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
 
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const { canInstall, promptInstall, dismissInstall } = usePwaInstall();
 
   const roleNotifs = notifications.filter(n => n.recipientRole === role);
   const unreadCount = roleNotifs.filter(n => !n.isRead).length;
@@ -76,6 +80,29 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
 
   const actionControls = (
     <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+      {/* Subtle Install App Pill (shown only when browser exposes beforeinstallprompt and not dismissed/installed) */}
+      {canInstall && (
+        <div className="flex items-center bg-[#113829] text-white rounded-xl border border-[#1B6B50] shadow-2xs overflow-hidden shrink-0">
+          <button
+            type="button"
+            onClick={promptInstall}
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold hover:bg-[#1B6B50] transition-colors cursor-pointer"
+            title="Install Purit Circle app"
+          >
+            <Download className="w-3.5 h-3.5 text-[#D5AE62] shrink-0" />
+            <span>Install</span>
+          </button>
+          <button
+            type="button"
+            onClick={dismissInstall}
+            aria-label="Dismiss install prompt"
+            className="p-1.5 text-[#E2E9E3]/70 hover:text-white hover:bg-[#1B6B50] transition-colors cursor-pointer"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
       {/* Notification Symbol with Dropdown */}
       <div className="relative">
         <button

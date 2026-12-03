@@ -4,9 +4,12 @@ import {
   ShieldCheck, 
   LogOut,
   ChevronRight,
-  CheckCircle2
+  CheckCircle2,
+  Download,
+  X
 } from 'lucide-react';
 import { ManagerSubView, AdminSubView } from '../../types';
+import { usePwaInstall } from '../../hooks/usePwaInstall';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -23,6 +26,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     setAdminSubView,
     setClaimsViewMode
   } = useApp();
+  const { canInstall, promptInstall, dismissInstall } = usePwaInstall();
 
   const managerMenuItems: { id: ManagerSubView; label: string }[] = [
     { id: 'overview', label: 'Overview' },
@@ -140,8 +144,29 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           )}
         </nav>
 
-        {/* Sign Out Action */}
-        <div className="p-3 border-t border-[#1B6B50]">
+        {/* Sign Out & Optional Install Action */}
+        <div className="p-3 border-t border-[#1B6B50] space-y-1.5">
+          {canInstall && (
+            <div className="flex items-center gap-1 bg-[#1B6B50]/60 border border-[#D5AE62]/40 rounded-xl px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={promptInstall}
+                className="flex-1 flex items-center gap-2 text-xs font-semibold text-white hover:text-[#D5AE62] transition-colors text-left cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#D5AE62] shrink-0" />
+                <span>Install App</span>
+              </button>
+              <button
+                type="button"
+                onClick={dismissInstall}
+                aria-label="Dismiss install prompt"
+                className="p-1 text-[#E2E9E3]/70 hover:text-white rounded-md cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
           <button
             onClick={() => {
               onClose();
