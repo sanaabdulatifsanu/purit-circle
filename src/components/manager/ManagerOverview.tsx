@@ -17,6 +17,7 @@ export const ManagerOverview: React.FC = () => {
     restaurants, 
     allManagers,
     rewardClaims,
+    defaultCommissionRate,
     setManagerSubView,
     setIsAddRestaurantModalOpen 
   } = useApp();
@@ -43,8 +44,13 @@ export const ManagerOverview: React.FC = () => {
   );
 
   // Map unified table items directly from Supabase-backed state
+  const fallbackRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
   const restaurantItems = userRestaurants.map(r => {
     const liveSalesVal = r.totalSales > 0 ? r.totalSales : r.monthlySales;
+    const rewardVal =
+      r.totalRewardsGenerated > 0
+        ? Math.round(r.totalRewardsGenerated)
+        : Math.round(liveSalesVal * (fallbackRate / 100));
     return {
       id: r.id,
       kind: 'restaurant' as const,
@@ -65,11 +71,11 @@ export const ManagerOverview: React.FC = () => {
           : r.status === 'pending'
             ? 'Pending Admin Approval'
             : 'Application Rejected',
-      pointsText: r.status === 'active' && liveSalesVal > 0
-        ? `+${Math.round(liveSalesVal * 0.1).toLocaleString('en-IN')} pts`
+      pointsText: r.status === 'active' && rewardVal > 0
+        ? `+${rewardVal.toLocaleString('en-IN')} pts`
         : '0 pts',
-      rewardCashText: r.status === 'active' && liveSalesVal > 0
-        ? `₹${Math.round(liveSalesVal * 0.1).toLocaleString('en-IN')}`
+      rewardCashText: r.status === 'active' && rewardVal > 0
+        ? `₹${rewardVal.toLocaleString('en-IN')}`
         : '₹0',
       date: r.submissionDate
     };
@@ -483,7 +489,7 @@ export const ManagerOverview: React.FC = () => {
                                 {item.rewardCashText}
                               </div>
                               <div className="text-[10px] text-[#78847D] font-medium">
-                                {item.pointsText} {item.pointsText !== '0 pts' ? '(10% sales reward)' : ''}
+                                {item.pointsText} {item.pointsText !== '0 pts' ? '(sales reward)' : ''}
                               </div>
                             </div>
                           ) : item.status === 'pending' ? (

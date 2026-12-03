@@ -27,7 +27,8 @@ export const MyRestaurants: React.FC = () => {
   const { 
     currentManager, 
     restaurants, 
-    salesTransactions, 
+    salesTransactions,
+    defaultCommissionRate,
     setIsAddRestaurantModalOpen 
   } = useApp();
 
@@ -64,6 +65,7 @@ export const MyRestaurants: React.FC = () => {
   const restaurantSales = selectedRestaurant ? getSalesForRestaurant(selectedRestaurant) : [];
 
   // Aggregated product purchase breakdown for selected restaurant
+  const fallbackCommissionRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
   const productSummary = React.useMemo(() => {
     if (!selectedRestaurant) return [];
     
@@ -74,12 +76,19 @@ export const MyRestaurants: React.FC = () => {
       totalUnits: number;
       unitPrice: number;
       totalAmount: number;
+      commissionPercent: number;
       rewardEarned: number;
       lastDate: string;
     }} = {};
 
     restaurantSales.forEach(tx => {
       tx.items.forEach(item => {
+        const itemPct = item.commissionPercent ?? fallbackCommissionRate;
+        const itemReward =
+          item.rewardAmount !== undefined
+            ? item.rewardAmount
+            : Math.round(item.totalAmount * (itemPct / 100));
+
         if (!summaryMap[item.productName]) {
           summaryMap[item.productName] = {
             productId: item.productId,
@@ -88,13 +97,15 @@ export const MyRestaurants: React.FC = () => {
             totalUnits: 0,
             unitPrice: item.unitPrice,
             totalAmount: 0,
+            commissionPercent: itemPct,
             rewardEarned: 0,
             lastDate: tx.date
           };
         }
         summaryMap[item.productName].totalUnits += item.unitsSold;
         summaryMap[item.productName].totalAmount += item.totalAmount;
-        summaryMap[item.productName].rewardEarned += Math.round(item.totalAmount * 0.1);
+        summaryMap[item.productName].commissionPercent = itemPct;
+        summaryMap[item.productName].rewardEarned += itemReward;
         if (new Date(tx.date) > new Date(summaryMap[item.productName].lastDate)) {
           summaryMap[item.productName].lastDate = tx.date;
         }
@@ -102,7 +113,7 @@ export const MyRestaurants: React.FC = () => {
     });
 
     return Object.values(summaryMap).sort((a, b) => b.totalUnits - a.totalUnits);
-  }, [selectedRestaurant, restaurantSales]);
+  }, [selectedRestaurant, restaurantSales, fallbackCommissionRate]);
 
   // Specific unit counts for the 3 key requested products
   const handWashUnits = productSummary
@@ -386,7 +397,7 @@ export const MyRestaurants: React.FC = () => {
                   </span>
                 </div>
                 <div className="bg-[#D5AE62]/15 p-3 rounded-xl border border-[#D5AE62]/40 text-center">
-                  <span className="text-[10px] text-[#123C32] uppercase font-bold tracking-wider">Earned Rewards (10%)</span>
+                  <span className="text-[10px] text-[#123C32] uppercase font-bold tracking-wider">Earned Rewards</span>
                   <span className="text-base sm:text-lg font-black text-[#123C32] block mt-1">
                     ₹{selectedRestaurant.totalRewardsGenerated.toLocaleString('en-IN')}
                   </span>
@@ -495,6 +506,8 @@ export const MyRestaurants: React.FC = () => {
                               <span>
                                 <strong className="text-[#123C32] font-mono">₹{prod.totalAmount.toLocaleString('en-IN')}</strong>
                                 {' · '}
+                                <span className="text-[10px] font-semibold text-[#1B6B50]">{prod.commissionPercent}%</span>
+                                {' · '}
                                 <strong className="text-[#21865A] font-mono">+₹{prod.rewardEarned.toLocaleString('en-IN')}</strong>
                               </span>
                             </div>
@@ -512,7 +525,7 @@ export const MyRestaurants: React.FC = () => {
                               <th className="py-2.5 px-3 text-right">Units Purchased</th>
                               <th className="py-2.5 px-3 text-right">Unit Price</th>
                               <th className="py-2.5 px-3 text-right">Total Value</th>
-                              <th className="py-2.5 px-3 text-right">Reward (10%)</th>
+                              <th className="py-2.5 px-3 text-right">Reward</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#E2E9E3]">
@@ -551,7 +564,8 @@ export const MyRestaurants: React.FC = () => {
                                     ₹{prod.totalAmount.toLocaleString('en-IN')}
                                   </td>
                                   <td className="py-2.5 px-3 text-right font-mono font-bold text-[#21865A]">
-                                    +₹{prod.rewardEarned.toLocaleString('en-IN')}
+                                    <div>+₹{prod.rewardEarned.toLocaleString('en-IN')}</div>
+                                    <span className="text-[10px] font-semibold text-[#78847D]">{prod.commissionPercent}% rate</span>
                                   </td>
                                 </tr>
                               );
@@ -607,18 +621,28 @@ export const MyRestaurants: React.FC = () => {
 
                         {order.items.length > 0 ? (
                           <div className="flex flex-wrap gap-1.5 pt-2">
-                            {order.items.map((item, idx) => (
-                              <span
-                                key={`${order.id}-item-${idx}`}
-                                className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-lg bg-white border border-[#E2E9E3] text-[#202B27]"
-                              >
-                                <span>{item.productName}</span>
-                                <span className="text-[#1B6B50] font-bold">× {item.unitsSold}</span>
-                                {item.totalAmount > 0 && (
-                                  <span className="text-[#78847D]">(₹{item.totalAmount.toLocaleString('en-IN')})</span>
-                                )}
-                              </span>
-                            ))}
+                            {order.items.map((item, idx) => {
+                              const pct = item.commissionPercent ?? fallbackCommissionRate;
+                              const itemRw =
+                                item.rewardAmount !== undefined
+                                  ? item.rewardAmount
+                                  : Math.round(item.totalAmount * (pct / 100));
+                              return (
+                                <span
+                                  key={`${order.id}-item-${idx}`}
+                                  className="inline-flex flex-wrap items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-lg bg-white border border-[#E2E9E3] text-[#202B27]"
+                                >
+                                  <span>{item.productName}</span>
+                                  <span className="text-[#1B6B50] font-bold">× {item.unitsSold}</span>
+                                  {item.totalAmount > 0 && (
+                                    <span className="text-[#78847D]">(₹{item.totalAmount.toLocaleString('en-IN')})</span>
+                                  )}
+                                  <span className="text-[#21865A] font-bold">
+                                    • {pct}% (+₹{itemRw.toLocaleString('en-IN')})
+                                  </span>
+                                </span>
+                              );
+                            })}
                           </div>
                         ) : (
                           <p className="text-[11px] text-[#78847D] pt-2">Direct invoice entry</p>

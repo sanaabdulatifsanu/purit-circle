@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { 
   Role, 
   ManagerSubView, 
@@ -7,6 +7,7 @@ import {
   RestaurantReferral, 
   RestaurantStatus,
   ProductSale,
+  ProductCommission,
   SalesTransaction, 
   WalletTransaction, 
   RewardItem, 
@@ -72,6 +73,21 @@ interface AppContextType {
   verifyAdminCode: (code: string) => boolean;
   registerManager: (data: { name: string; mobile: string; referralCode: string; password?: string }) => Promise<{ success: boolean; message: string }>;
   refreshData: () => Promise<void>;
+  productCommissions: ProductCommission[];
+  erpProducts: ProductCommission[];
+  refreshProductCommissions: () => Promise<ProductCommission[]>;
+  saveProductCommission: (
+    product: Partial<ProductCommission> & { productName: string },
+    commissionPercent: number,
+    isActive?: boolean
+  ) => Promise<{ success: boolean; persistedToDb: boolean; message: string }>;
+  addCustomProductCommission: (input: {
+    productName: string;
+    sku?: string;
+    category?: string;
+    unitPrice?: number;
+    commissionPercent: number;
+  }) => Promise<{ success: boolean; persistedToDb: boolean; message: string }>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -312,6 +328,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [adminPasscode, setAdminPasscode] = useState<string>('risasi123');
   const [defaultCommissionRate, setDefaultCommissionRate] = useState<number>(10);
   const [minRedemptionThreshold, setMinRedemptionThreshold] = useState<number | null>(null);
+
+  const loadStoredProductCommissions = (): ProductCommission[] => {
+    try {
+      const raw = localStorage.getItem('purit_product_commissions');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const [productCommissions, setProductCommissions] = useState<ProductCommission[]>(loadStoredProductCommissions);
+  const [erpProducts, setErpProducts] = useState<ProductCommission[]>(loadStoredProductCommissions);
+  const productCommissionsRef = useRef<ProductCommission[]>(productCommissions);
+  const defaultCommissionRateRef = useRef<number>(defaultCommissionRate);
+  const salesTransactionsRef = useRef<SalesTransaction[]>(salesTransactions);
+
+  useEffect(() => {
+    productCommissionsRef.current = productCommissions;
+  }, [productCommissions]);
+
+  useEffect(() => {
+    defaultCommissionRateRef.current = defaultCommissionRate;
+  }, [defaultCommissionRate]);
+
+  useEffect(() => {
+    salesTransactionsRef.current = salesTransactions;
+  }, [salesTransactions]);
   const [directReferralBonus, setDirectReferralBonus] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('purit_direct_referral_bonus');
@@ -684,6 +729,410 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [];
   };
 
+  const resolveProductCommissionPercent = (
+    productId: string | undefined,
+    productName: string | undefined,
+    fallbackRate: number,
+    rulesList: ProductCommission[] = productCommissionsRef.current
+  ): number => {
+    const normId = String(productId || '').trim();
+    const normName = String(productName || '').trim().toLowerCase();
+    const activeRules = (rulesList || []).filter(r => r.isActive !== false);
+
+    if (normId) {
+      const byId = activeRules.find(r => r.productId && r.productId.trim() === normId);
+      if (byId && Number.isFinite(Number(byId.commissionPercent))) {
+        return Number(byId.commissionPercent);
+      }
+    }
+
+    if (normName) {
+      const byName = activeRules.find(
+        r => r.productName && r.productName.trim().toLowerCase() === normName
+      );
+      if (byName && Number.isFinite(Number(byName.commissionPercent))) {
+        return Number(byName.commissionPercent);
+      }
+    }
+
+    return Number.isFinite(fallbackRate) ? fallbackRate : 10;
+  };
+
+  const recalculateTransactionWithRules = (
+    tx: SalesTransaction,
+    fallbackRate: number,
+    rulesList: ProductCommission[] = productCommissionsRef.current
+  ): SalesTransaction => {
+    const items = (tx.items || []).map(item => {
+      const pct = resolveProductCommissionPercent(
+        item.productId,
+        item.productName,
+        fallbackRate,
+        rulesList
+      );
+      const rewardAmount = Math.round((Number(item.totalAmount) || 0) * (pct / 100));
+      return {
+        ...item,
+        commissionPercent: pct,
+        rewardAmount,
+      };
+    });
+
+    const itemsTotal = items.reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
+    const itemsRewardSum = items.reduce((sum, it) => sum + (it.rewardAmount ?? 0), 0);
+    const txReward =
+      items.length > 0 && itemsTotal > 0
+        ? itemsRewardSum
+        : Math.round((Number(tx.amount) || 0) * (fallbackRate / 100));
+
+    return {
+      ...tx,
+      items,
+      rewardAmount: txReward,
+    };
+  };
+
+  const persistProductCommissionsLocal = (rules: ProductCommission[]) => {
+    try {
+      localStorage.setItem('purit_product_commissions', JSON.stringify(rules));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const mapDbProductCommissionRow = (row: any): ProductCommission => ({
+    id: String(row.id || `pcomm_${row.product_id || Date.now()}`),
+    productId: String(row.product_id || row.id || ''),
+    productName: String(row.product_name || 'Purit Product'),
+    sku: row.sku ? String(row.sku) : undefined,
+    category: row.category ? String(row.category) : 'Hygiene Supplies',
+    unitPrice: Number(row.unit_price) || 0,
+    commissionPercent: Number.isFinite(Number(row.commission_percent))
+      ? Number(row.commission_percent)
+      : defaultCommissionRateRef.current ?? 10,
+    isActive: row.is_active !== false,
+    isConfigured: true,
+    isCustom: String(row.product_id || '').startsWith('custom_'),
+    updatedAt: row.updated_at || undefined,
+  });
+
+  const buildMergedErpCatalog = (
+    erpItemsRows: any[],
+    configuredRules: ProductCommission[],
+    fallbackRate: number
+  ): ProductCommission[] => {
+    const ruleById = new Map<string, ProductCommission>();
+    const ruleByName = new Map<string, ProductCommission>();
+    configuredRules.forEach(rule => {
+      if (rule.productId) ruleById.set(rule.productId.trim(), rule);
+      if (rule.productName) ruleByName.set(rule.productName.trim().toLowerCase(), rule);
+    });
+
+    const matchedRuleIds = new Set<string>();
+    const merged: ProductCommission[] = erpItemsRows
+      .filter(item => item && (item.name || item.itemName || item.item_name || item.title))
+      .map((item: any) => {
+        const productId = String(item.id || '');
+        const productName = String(
+          item.name || item.itemName || item.item_name || item.title || 'Purit Product'
+        ).trim();
+        const matchedRule =
+          (productId ? ruleById.get(productId) : undefined) ||
+          ruleByName.get(productName.toLowerCase());
+        if (matchedRule) {
+          matchedRuleIds.add(matchedRule.id);
+        }
+
+        const sku = item.sku || item.itemCode || item.item_code || item.code || matchedRule?.sku || undefined;
+        const category = item.category || item.itemCategory || matchedRule?.category || 'Hygiene Supplies';
+        const unitPrice =
+          Number(item.price ?? item.sellingPrice ?? item.selling_price ?? item.rate ?? matchedRule?.unitPrice ?? 0) || 0;
+
+        return {
+          id: matchedRule?.id || `pcomm_${productId || productName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+          productId: productId || matchedRule?.productId || '',
+          productName,
+          sku: sku ? String(sku) : undefined,
+          category: String(category),
+          unitPrice,
+          commissionPercent: matchedRule ? matchedRule.commissionPercent : fallbackRate,
+          isActive: matchedRule ? matchedRule.isActive : true,
+          isConfigured: Boolean(matchedRule),
+          isCustom: false,
+          updatedAt: matchedRule?.updatedAt,
+        };
+      });
+
+    configuredRules.forEach(rule => {
+      if (!matchedRuleIds.has(rule.id)) {
+        merged.push({
+          ...rule,
+          isConfigured: true,
+          isCustom: true,
+        });
+      }
+    });
+
+    merged.sort((a, b) => a.productName.localeCompare(b.productName));
+    return merged;
+  };
+
+  const reapplyCommissionsToState = (
+    rulesList: ProductCommission[],
+    fallbackOverride?: number
+  ) => {
+    const baseFallback = fallbackOverride ?? defaultCommissionRateRef.current ?? 10;
+    const managerFallbackMap = new Map<string, number>();
+    allManagers.forEach(m => {
+      managerFallbackMap.set(m.id, m.commissionRate ?? baseFallback);
+    });
+    if (currentManager?.id) {
+      managerFallbackMap.set(currentManager.id, currentManager.commissionRate ?? baseFallback);
+    }
+
+    const nextTransactions = salesTransactionsRef.current.map(tx =>
+      recalculateTransactionWithRules(
+        tx,
+        managerFallbackMap.get(tx.managerId) ?? baseFallback,
+        rulesList
+      )
+    );
+    salesTransactionsRef.current = nextTransactions;
+    setSalesTransactions(nextTransactions);
+
+    const rewardsByRestId = new Map<string, number>();
+    nextTransactions.forEach(tx => {
+      rewardsByRestId.set(
+        tx.restaurantId,
+        (rewardsByRestId.get(tx.restaurantId) || 0) + (Number(tx.rewardAmount) || 0)
+      );
+    });
+
+    setRestaurants(prevRest =>
+      prevRest.map(r => {
+        const restReward =
+          rewardsByRestId.get(r.id) ?? (r.customerId ? rewardsByRestId.get(r.customerId) : undefined);
+        return restReward !== undefined ? { ...r, totalRewardsGenerated: restReward } : r;
+      })
+    );
+
+    setAllManagers(prevMgrs =>
+      prevMgrs.map(m => {
+        const rate = m.commissionRate ?? baseFallback;
+        const mgrTxs = nextTransactions.filter(tx => tx.managerId === m.id);
+        if (mgrTxs.length === 0) return m;
+        const gross = mgrTxs.reduce((s, tx) => s + (Number(tx.rewardAmount) || 0), 0);
+        const redeemed = rewardClaims
+          .filter(
+            c =>
+              c.managerId === m.id &&
+              (c.status === 'completed' || c.status === 'approved' || c.status === 'pending')
+          )
+          .reduce((sum, c) => sum + (Number(c.requiredAmount) || 0), 0);
+        return {
+          ...m,
+          commissionRate: rate,
+          totalRewardsEarned: Math.round(gross),
+          walletBalance: Math.max(0, Math.round(gross) - redeemed),
+        };
+      })
+    );
+
+    setCurrentManager(prev => {
+      if (!prev?.id) return prev;
+      const rate = prev.commissionRate ?? baseFallback;
+      const mgrTxs = nextTransactions.filter(tx => tx.managerId === prev.id);
+      if (mgrTxs.length === 0) return prev;
+      const gross = mgrTxs.reduce((s, tx) => s + (Number(tx.rewardAmount) || 0), 0);
+      const redeemed = rewardClaims
+        .filter(
+          c =>
+            c.managerId === prev.id &&
+            (c.status === 'completed' || c.status === 'approved' || c.status === 'pending')
+        )
+        .reduce((sum, c) => sum + (Number(c.requiredAmount) || 0), 0);
+      const bonusEarned = Number(prev.referralBonusEarned) || 0;
+      const netSalesWallet = Math.max(0, Math.round(gross) - redeemed);
+      return {
+        ...prev,
+        commissionRate: rate,
+        totalRewardsEarned: Math.round(gross) + bonusEarned,
+        walletBalance: netSalesWallet + bonusEarned,
+      };
+    });
+  };
+
+  const refreshProductCommissions = async (): Promise<ProductCommission[]> => {
+    try {
+      const [itemsRes, rulesRes] = await Promise.all([
+        supabase.from('items').select('*'),
+        supabase
+          .from('circle_product_commissions')
+          .select('*')
+          .order('product_name', { ascending: true }),
+      ]);
+
+      const dbRules: ProductCommission[] = !rulesRes.error && rulesRes.data
+        ? rulesRes.data.map(mapDbProductCommissionRow)
+        : loadStoredProductCommissions();
+
+      if (rulesRes.error) {
+        console.warn('circle_product_commissions lookup note:', rulesRes.error.message);
+      }
+
+      const erpItemsRows = !itemsRes.error && itemsRes.data ? itemsRes.data : [];
+      if (itemsRes.error) {
+        console.warn('Could not load Purit ERP items catalog:', itemsRes.error.message);
+      }
+
+      const fallbackRate = defaultCommissionRateRef.current ?? 10;
+      const mergedCatalog = buildMergedErpCatalog(erpItemsRows, dbRules, fallbackRate);
+
+      productCommissionsRef.current = dbRules;
+      setProductCommissions(dbRules);
+      setErpProducts(mergedCatalog);
+      persistProductCommissionsLocal(dbRules);
+      reapplyCommissionsToState(dbRules, fallbackRate);
+
+      return mergedCatalog;
+    } catch (err) {
+      console.warn('Error refreshing product commissions:', err);
+      return erpProducts;
+    }
+  };
+
+  const saveProductCommission = async (
+    product: Partial<ProductCommission> & { productName: string },
+    commissionPercent: number,
+    isActive: boolean = true
+  ): Promise<{ success: boolean; persistedToDb: boolean; message: string }> => {
+    const cleanName = product.productName.trim();
+    if (!cleanName) {
+      return { success: false, persistedToDb: false, message: 'Product name is required.' };
+    }
+
+    const sanitizedPercent = Math.max(0, Math.min(100, Math.round((Number(commissionPercent) || 0) * 100) / 100));
+    const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'product';
+    const normalizedProductId =
+      (product.productId || '').trim() || `custom_${slug}_${Date.now().toString(36)}`;
+    const normalizedId =
+      (product.id || '').trim() || `pcomm_${normalizedProductId}`;
+    const nowIso = new Date().toISOString();
+
+    const updatedRule: ProductCommission = {
+      id: normalizedId,
+      productId: normalizedProductId,
+      productName: cleanName,
+      sku: product.sku?.trim() || undefined,
+      category: product.category?.trim() || 'Hygiene Supplies',
+      unitPrice: Number(product.unitPrice) || 0,
+      commissionPercent: sanitizedPercent,
+      isActive,
+      isConfigured: true,
+      isCustom: product.isCustom ?? normalizedProductId.startsWith('custom_'),
+      updatedAt: nowIso,
+    };
+
+    const nextRules = [
+      ...productCommissionsRef.current.filter(
+        r =>
+          r.id !== updatedRule.id &&
+          r.productId !== updatedRule.productId &&
+          r.productName.trim().toLowerCase() !== cleanName.toLowerCase()
+      ),
+      updatedRule,
+    ].sort((a, b) => a.productName.localeCompare(b.productName));
+
+    productCommissionsRef.current = nextRules;
+    setProductCommissions(nextRules);
+    persistProductCommissionsLocal(nextRules);
+
+    setErpProducts(prev => {
+      const existingIdx = prev.findIndex(
+        p =>
+          (p.productId && p.productId === updatedRule.productId) ||
+          p.id === updatedRule.id ||
+          p.productName.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (existingIdx >= 0) {
+        const copy = [...prev];
+        copy[existingIdx] = {
+          ...copy[existingIdx],
+          ...updatedRule,
+          isConfigured: true,
+        };
+        return copy;
+      }
+      return [...prev, updatedRule].sort((a, b) => a.productName.localeCompare(b.productName));
+    });
+
+    reapplyCommissionsToState(nextRules);
+
+    try {
+      const payload = {
+        id: updatedRule.id,
+        product_id: updatedRule.productId,
+        product_name: updatedRule.productName,
+        sku: updatedRule.sku || null,
+        category: updatedRule.category || null,
+        unit_price: updatedRule.unitPrice ?? 0,
+        commission_percent: updatedRule.commissionPercent,
+        is_active: updatedRule.isActive,
+        updated_at: nowIso,
+      };
+
+      const { error } = await supabase
+        .from('circle_product_commissions')
+        .upsert(payload, { onConflict: 'product_id' });
+
+      if (error) {
+        console.warn('Could not persist product commission to Supabase yet:', error.message);
+        return {
+          success: true,
+          persistedToDb: false,
+          message: `${cleanName} set to ${sanitizedPercent}% (saved locally; run SQL migration in Supabase to sync across devices).`,
+        };
+      }
+
+      return {
+        success: true,
+        persistedToDb: true,
+        message: `${cleanName} commission saved at ${sanitizedPercent}%.`,
+      };
+    } catch (err: any) {
+      return {
+        success: true,
+        persistedToDb: false,
+        message: `${cleanName} set to ${sanitizedPercent}% locally (${err?.message || 'offline'}).`,
+      };
+    }
+  };
+
+  const addCustomProductCommission = async (input: {
+    productName: string;
+    sku?: string;
+    category?: string;
+    unitPrice?: number;
+    commissionPercent: number;
+  }): Promise<{ success: boolean; persistedToDb: boolean; message: string }> => {
+    const cleanName = input.productName.trim();
+    const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'custom';
+    const customProductId = `custom_${slug}_${Date.now().toString(36)}`;
+    return saveProductCommission(
+      {
+        id: `pcomm_${customProductId}`,
+        productId: customProductId,
+        productName: cleanName,
+        sku: input.sku,
+        category: input.category || 'Hygiene Supplies',
+        unitPrice: Number(input.unitPrice) || 0,
+        isCustom: true,
+      },
+      input.commissionPercent,
+      true
+    );
+  };
+
   // Fetch live restaurant sales from public.sales & resolve item details from public.items
   const fetchLiveRestaurantSales = async (
     requestsData: any[],
@@ -792,10 +1241,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (c?.id) customersById.set(c.id, c);
       });
 
+      const activeProductRules = productCommissionsRef.current;
+      const globalFallbackRate = defaultCommissionRateRef.current ?? 10;
+
       const liveTransactions: SalesTransaction[] = salesData.map((sale: any) => {
         const saleCustId = sale.customerId || '';
         const matchedRest = approvedRestLookup.get(saleCustId);
         const matchedCust = customersById.get(saleCustId);
+        const resolvedMgrId = matchedRest?.managerId || matchedCust?.circle_manager_id || currentManager.id;
+        const matchedMgr =
+          allManagers.find(m => m.id === resolvedMgrId) ||
+          (currentManager.id === resolvedMgrId ? currentManager : undefined);
+        const mgrFallbackRate = matchedMgr?.commissionRate ?? globalFallbackRate;
 
         const resolvedItems: ProductSale[] = extractRawSaleItems(sale).map((rawItem: any, idx: number) => {
           const itemId = String(rawItem?.itemId || rawItem?.productId || rawItem?.id || `item_${idx}`);
@@ -805,25 +1262,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             rawItem?.unitPrice ?? rawItem?.price ?? rawItem?.rate ?? catalogItem?.price ?? catalogItem?.sellingPrice ?? 0
           ) || 0;
           const lineTotal = Number(rawItem?.total ?? rawItem?.totalAmount ?? rawItem?.amount ?? 0) || Math.round(unitsSold * unitPrice);
+          const resolvedProductName =
+            catalogItem?.name ||
+            catalogItem?.itemName ||
+            catalogItem?.title ||
+            rawItem?.productName ||
+            rawItem?.itemName ||
+            rawItem?.name ||
+            'Purit Product';
+          const commissionPercent = resolveProductCommissionPercent(
+            itemId,
+            resolvedProductName,
+            mgrFallbackRate,
+            activeProductRules
+          );
+          const itemRewardAmount = Math.round(lineTotal * (commissionPercent / 100));
 
           return {
             productId: itemId,
-            productName:
-              catalogItem?.name ||
-              catalogItem?.itemName ||
-              catalogItem?.title ||
-              rawItem?.productName ||
-              rawItem?.itemName ||
-              rawItem?.name ||
-              'Purit Product',
+            productName: resolvedProductName,
             category: catalogItem?.category || rawItem?.category || 'Hygiene Supplies',
             unitsSold,
             unitPrice,
             totalAmount: lineTotal,
+            commissionPercent,
+            rewardAmount: itemRewardAmount,
           };
         });
 
         const itemsSum = resolvedItems.reduce((sum, it) => sum + it.totalAmount, 0);
+        const itemsRewardSum = resolvedItems.reduce((sum, it) => sum + (it.rewardAmount ?? 0), 0);
         const saleTotal =
           Number(sale.totalAmount ?? sale.total ?? sale.grandTotal ?? sale.netTotal ?? sale.amount ?? 0) || itemsSum;
         const rawTimestamp = String(sale.createdAt || sale.created_at || sale.saleDate || sale.date || new Date().toISOString());
@@ -841,13 +1309,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           invoiceNumber: sale.invoiceNumber || sale.invoiceNo || sale.billNo || sale.orderNumber || undefined,
           restaurantId: matchedRest?.id || saleCustId,
           restaurantName,
-          managerId: matchedRest?.managerId || matchedCust?.circle_manager_id || currentManager.id,
+          managerId: resolvedMgrId,
           managerName: matchedRest?.managerName || currentManager.name || 'Manager',
           date: dateStr,
           createdAt: rawTimestamp,
           amount: saleTotal,
           items: resolvedItems,
-          rewardAmount: Math.round(saleTotal * 0.1),
+          rewardAmount:
+            resolvedItems.length > 0 && itemsSum > 0
+              ? itemsRewardSum
+              : Math.round(saleTotal * (mgrFallbackRate / 100)),
           status: 'synced',
         };
       });
@@ -1123,8 +1594,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       r => r.managerId === mgr.id && (r.status === 'active' || r.status === 'approved')
     );
 
+    const commissionRate = mgr.commissionRate ?? defaultCommissionRateRef.current ?? 10;
     const seenTxIds = new Set<string>();
     let totalSalesGenerated = 0;
+    let grossCommissionRaw = 0;
     transactionsList.forEach(tx => {
       if (seenTxIds.has(tx.id)) return;
       const belongsToManager =
@@ -1137,11 +1610,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       if (belongsToManager) {
         seenTxIds.add(tx.id);
-        totalSalesGenerated += Number(tx.amount) || 0;
+        const recalc = recalculateTransactionWithRules(
+          tx,
+          commissionRate,
+          productCommissionsRef.current
+        );
+        totalSalesGenerated += Number(recalc.amount) || 0;
+        grossCommissionRaw += Number(recalc.rewardAmount) || 0;
       }
     });
 
-    const commissionRate = mgr.commissionRate ?? defaultCommissionRate ?? 10;
     const redeemedAmount = claimsList
       .filter(
         c =>
@@ -1150,7 +1628,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       )
       .reduce((sum, c) => sum + (Number(c.requiredAmount) || 0), 0);
 
-    const grossCommission = Math.round(totalSalesGenerated * (commissionRate / 100));
+    const grossCommission = Math.round(grossCommissionRaw);
     const walletBalance = Math.max(0, grossCommission - redeemedAmount);
     const referralBonusEarned = Number(mgr.referralBonusEarned) || 0;
 
@@ -1587,8 +2065,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Refresh data explicitly on demand
   const refreshData = async () => {
+    await refreshProductCommissions();
     if (currentManager?.id) {
       await loadManagerProfile(currentManager.id);
+    } else if (role === 'admin' && isAuthenticated) {
+      const mgrs = await fetchAllCircleManagers();
+      await fetchAllRestaurants(mgrs);
     }
   };
 
@@ -2036,6 +2518,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               table: 'sales',
             },
             refreshRestaurants
+          )
+          .subscribe()
+      );
+
+      // 7. Load product-wise commission rules & Purit ERP catalog, and subscribe to live updates
+      refreshProductCommissions();
+
+      channels.push(
+        supabase
+          .channel(`realtime:product_commissions:${scopeKey}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'circle_product_commissions',
+            },
+            () => {
+              refreshProductCommissions();
+            }
+          )
+          .subscribe()
+      );
+
+      channels.push(
+        supabase
+          .channel(`realtime:items:${scopeKey}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'items',
+            },
+            () => {
+              refreshProductCommissions();
+            }
           )
           .subscribe()
       );
@@ -2836,8 +3355,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem(`purit_restaurant_status_${id}`, 'active');
     localStorage.setItem(`purit_converted_customer_${id}`, finalMappedId);
 
+    const targetFallbackRate =
+      (target ? allManagers.find(m => m.id === target.managerId)?.commissionRate : undefined) ??
+      defaultCommissionRateRef.current ??
+      10;
     const actualSales = target && target.totalSales > 0 && target.totalSales !== 34500 ? target.totalSales : 0;
-    const actualRewardAmount = Math.round(actualSales * 0.1);
+    const actualRewardAmount = Math.round(actualSales * (targetFallbackRate / 100));
 
     setRestaurants(prev =>
       prev.map(r =>
@@ -2878,7 +3401,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           type: 'CREDIT',
           category: 'SALES_REWARD',
           amount: actualRewardAmount,
-          description: `10% reward on synced sales for ${target.restaurantName}`,
+          description: `${targetFallbackRate}% reward on synced sales for ${target.restaurantName}`,
           referenceId: initialSale.id,
           balanceAfter: currentManager.walletBalance + actualRewardAmount,
           status: 'completed',
@@ -3368,17 +3891,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateManagerCommission = (managerId: string, commissionRate: number) => {
     const validRate = Math.max(0, Math.min(100, Number(commissionRate) || 0));
+    const currentRules = productCommissionsRef.current;
+
+    const recalcMgrTxs = salesTransactionsRef.current.map(tx =>
+      tx.managerId === managerId
+        ? recalculateTransactionWithRules(tx, validRate, currentRules)
+        : tx
+    );
+    salesTransactionsRef.current = recalcMgrTxs;
+    setSalesTransactions(recalcMgrTxs);
+
+    const mgrTxs = recalcMgrTxs.filter(tx => tx.managerId === managerId);
+    const hasTx = mgrTxs.length > 0;
+    const computedGrossFromTx = Math.round(mgrTxs.reduce((sum, tx) => sum + (Number(tx.rewardAmount) || 0), 0));
 
     setAllManagers(prev => prev.map(m => {
       if (m.id === managerId) {
         const redeemed = rewardClaims
           .filter(c => c.managerId === m.id && (c.status === 'completed' || c.status === 'approved' || c.status === 'pending'))
           .reduce((sum, c) => sum + c.requiredAmount, 0);
-        const sales = m.totalSalesGenerated || 0;
-        const newWalletBalance = Math.max(0, Math.round((sales * (validRate / 100)) - redeemed));
+        const gross = hasTx ? computedGrossFromTx : Math.round((m.totalSalesGenerated || 0) * (validRate / 100));
+        const newWalletBalance = Math.max(0, gross - redeemed);
         return {
           ...m,
           commissionRate: validRate,
+          totalRewardsEarned: gross,
           walletBalance: newWalletBalance,
         };
       }
@@ -3390,11 +3927,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const redeemed = rewardClaims
           .filter(c => c.managerId === prev.id && (c.status === 'completed' || c.status === 'approved' || c.status === 'pending'))
           .reduce((sum, c) => sum + c.requiredAmount, 0);
-        const sales = prev.totalSalesGenerated || 0;
-        const newWalletBalance = Math.max(0, Math.round((sales * (validRate / 100)) - redeemed));
+        const gross = hasTx ? computedGrossFromTx : Math.round((prev.totalSalesGenerated || 0) * (validRate / 100));
+        const bonusEarned = Number(prev.referralBonusEarned) || 0;
+        const newWalletBalance = Math.max(0, gross - redeemed) + bonusEarned;
         return {
           ...prev,
           commissionRate: validRate,
+          totalRewardsEarned: gross + bonusEarned,
           walletBalance: newWalletBalance,
         };
       }
@@ -3406,7 +3945,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `notif_comm_${Date.now()}`,
       recipientRole: 'admin',
       title: 'Manager Commission Rate Updated',
-      message: `Commission rate for ${targetManager?.name || managerId} set to ${validRate}%. Wallet balance recalculated based on sales commission only.`,
+      message: `Fallback commission rate for ${targetManager?.name || managerId} set to ${validRate}%. Product-wise rules remain active.`,
       type: 'info',
       timestamp: 'Just now',
       isRead: false,
@@ -3489,15 +4028,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     minThreshold: number | null,
     overwriteCustomRates: boolean
   ) => {
+    defaultCommissionRateRef.current = rate;
     setDefaultCommissionRate(rate);
     setMinRedemptionThreshold(minThreshold);
 
+    setErpProducts(prev =>
+      prev.map(p => (p.isConfigured ? p : { ...p, commissionPercent: rate }))
+    );
+
     if (overwriteCustomRates) {
       setAllManagers(prev =>
-        prev.map(m => ({ ...m, customCommissionRate: undefined }))
+        prev.map(m => ({ ...m, commissionRate: rate, customCommissionRate: undefined }))
       );
-      setCurrentManager(prev => ({ ...prev, customCommissionRate: undefined }));
+      setCurrentManager(prev => ({ ...prev, commissionRate: rate, customCommissionRate: undefined }));
     }
+
+    reapplyCommissionsToState(productCommissionsRef.current, rate);
   };
 
   const updateDirectReferralSettings = (bonus: number, threshold: number) => {
@@ -3564,6 +4110,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       verifyAdminCode,
       registerManager,
       refreshData,
+      productCommissions,
+      erpProducts,
+      refreshProductCommissions,
+      saveProductCommission,
+      addCustomProductCommission,
     }}>
       {children}
     </AppContext.Provider>

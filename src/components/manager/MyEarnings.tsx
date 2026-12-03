@@ -12,7 +12,16 @@ import {
 } from 'lucide-react';
 
 export const MyEarnings: React.FC = () => {
-  const { currentManager, allManagers, restaurants, walletTransactions, directReferralBonus } = useApp();
+  const {
+    currentManager,
+    allManagers,
+    restaurants,
+    walletTransactions,
+    directReferralBonus,
+    defaultCommissionRate,
+    productCommissions
+  } = useApp();
+  const customRulesCount = productCommissions.filter(p => p.isConfigured && p.isActive !== false).length;
 
   // Split earnings by source directly from real database transactions
   const salesRewardTotal = walletTransactions
@@ -81,7 +90,11 @@ export const MyEarnings: React.FC = () => {
           <div className="mt-4 p-3 rounded-xl bg-[#F7F5EF] border border-[#E2E9E3] text-xs space-y-1.5">
             <div className="flex justify-between">
               <span className="text-[#78847D]">Commission Model:</span>
-              <span className="font-semibold text-[#123C32]">10% Standard Invoiced Sales</span>
+              <span className="font-semibold text-[#123C32]">
+                {customRulesCount > 0
+                  ? `Product-Wise (${customRulesCount} custom, ${currentManager.commissionRate ?? defaultCommissionRate}% default)`
+                  : `${currentManager.commissionRate ?? defaultCommissionRate}% Standard Invoiced Sales`}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-[#78847D]">Eligible Outlets:</span>

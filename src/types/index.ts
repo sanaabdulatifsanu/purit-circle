@@ -96,6 +96,8 @@ export interface ProductSale {
   unitsSold: number;
   unitPrice: number;
   totalAmount: number;
+  commissionPercent?: number;
+  rewardAmount?: number;
 }
 
 export interface SalesTransaction {
@@ -209,4 +211,18 @@ export interface RewardRuleConfig {
   minimumQualifyingSales: number;
   effectiveFrom: string;
   status: 'active' | 'archived';
+}
+
+export interface ProductCommission {
+  id: string;
+  productId: string;
+  productName: string;
+  sku?: string;
+  category?: string;
+  unitPrice?: number;
+  commissionPercent: number;
+  isActive: boolean;
+  isConfigured?: boolean;
+  isCustom?: boolean;
+  updatedAt?: string;
 }

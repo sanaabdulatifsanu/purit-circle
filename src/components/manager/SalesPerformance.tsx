@@ -25,7 +25,7 @@ import {
 } from 'recharts';
 
 export const SalesPerformance: React.FC = () => {
-  const { currentManager, salesTransactions, restaurants } = useApp();
+  const { currentManager, salesTransactions, defaultCommissionRate } = useApp();
   
   const [dateFilter, setDateFilter] = useState<'today' | 'week' | 'month' | 'prev_month' | 'custom'>('month');
 
@@ -33,21 +33,31 @@ export const SalesPerformance: React.FC = () => {
   const mySales = salesTransactions.filter(tx => tx.managerId === currentManager.id);
   const totalAmount = mySales.reduce((acc, curr) => acc + curr.amount, 0);
   const totalRewards = mySales.reduce((acc, curr) => acc + curr.rewardAmount, 0);
+  const fallbackRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
 
   // Product aggregated sales
-  const productMap: Record<string, { name: string; category: string; units: number; amount: number }> = {};
+  const productMap: Record<string, { name: string; category: string; units: number; amount: number; reward: number; commissionPercent: number }> = {};
   mySales.forEach(tx => {
     tx.items.forEach(item => {
+      const pct = item.commissionPercent ?? fallbackRate;
+      const itemReward =
+        item.rewardAmount !== undefined
+          ? item.rewardAmount
+          : Math.round(item.totalAmount * (pct / 100));
       if (!productMap[item.productName]) {
         productMap[item.productName] = {
           name: item.productName,
           category: item.category,
           units: 0,
           amount: 0,
+          reward: 0,
+          commissionPercent: pct,
         };
       }
       productMap[item.productName].units += item.unitsSold;
       productMap[item.productName].amount += item.totalAmount;
+      productMap[item.productName].reward += itemReward;
+      productMap[item.productName].commissionPercent = pct;
     });
   });
 
@@ -122,7 +132,7 @@ export const SalesPerformance: React.FC = () => {
             ₹{totalRewards.toLocaleString('en-IN')}
           </div>
           <div className="text-[11px] text-[#78847D] mt-1">
-            Calculated at configured 10% rate
+            Calculated by product commission rules
           </div>
         </div>
 
@@ -238,8 +248,8 @@ export const SalesPerformance: React.FC = () => {
                 <span className="font-bold text-[#123C32] shrink-0">₹{prod.amount.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex items-center justify-between gap-2 text-[11px] text-[#78847D]">
-                <span>{prod.category} • {prod.units} units</span>
-                <span className="font-bold text-[#21865A]">+₹{(prod.amount * 0.1).toLocaleString('en-IN')}</span>
+                <span>{prod.category} • {prod.units} units • {prod.commissionPercent}%</span>
+                <span className="font-bold text-[#21865A]">+₹{prod.reward.toLocaleString('en-IN')}</span>
               </div>
             </div>
           ))}
@@ -254,7 +264,7 @@ export const SalesPerformance: React.FC = () => {
                 <th className="py-3 px-4">Category</th>
                 <th className="py-3 px-4 text-right">Units Sold</th>
                 <th className="py-3 px-4 text-right">Total Invoiced Value</th>
-                <th className="py-3 px-4 text-right">Reward Contribution (10%)</th>
+                <th className="py-3 px-4 text-right">Reward Contribution</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E9E3]">
@@ -267,7 +277,10 @@ export const SalesPerformance: React.FC = () => {
                   <td className="py-3 px-4 text-[#78847D]">{prod.category}</td>
                   <td className="py-3 px-4 text-right font-medium text-[#202B27]">{prod.units} units</td>
                   <td className="py-3 px-4 text-right font-bold text-[#123C32]">₹{prod.amount.toLocaleString('en-IN')}</td>
-                  <td className="py-3 px-4 text-right font-bold text-[#21865A]">₹{(prod.amount * 0.1).toLocaleString('en-IN')}</td>
+                  <td className="py-3 px-4 text-right font-bold text-[#21865A]">
+                    +₹{prod.reward.toLocaleString('en-IN')}
+                    <span className="block text-[10px] font-medium text-[#78847D]">{prod.commissionPercent}% rate</span>
+                  </td>
                 </tr>
               ))}
             </tbody>

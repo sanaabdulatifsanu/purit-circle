@@ -37,6 +37,7 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
     allManagers, 
     toggleManagerStatus, 
     rewardClaims,
+    salesTransactions,
     defaultCommissionRate,
     updateManagerPassword 
   } = useApp();
@@ -159,13 +160,16 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
   const getManagerCalculatedWallet = (mgr: Manager) => {
     const commissionRate = mgr.commissionRate ?? defaultCommissionRate ?? 10;
     const sales = mgr.totalSalesGenerated || 0;
+    const hasLiveTxs = salesTransactions.some(tx => tx.managerId === mgr.id);
     
     // Sum redeemed/claimed amounts (completed, approved, or pending claims)
     const redeemedAmount = rewardClaims
       .filter(c => c.managerId === mgr.id && (c.status === 'completed' || c.status === 'approved' || c.status === 'pending'))
       .reduce((sum, c) => sum + c.requiredAmount, 0);
 
-    const grossSalesCommission = Math.round(sales * (commissionRate / 100));
+    const grossSalesCommission = hasLiveTxs
+      ? Math.max(0, Math.round(mgr.totalRewardsEarned || 0))
+      : Math.round(sales * (commissionRate / 100));
     const netWalletBalance = Math.max(0, grossSalesCommission - redeemedAmount);
 
     return {

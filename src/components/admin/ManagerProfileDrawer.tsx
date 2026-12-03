@@ -32,7 +32,8 @@ export const ManagerProfileDrawer: React.FC<ManagerProfileDrawerProps> = ({
   const { 
     allManagers, 
     restaurants, 
-    rewardClaims, 
+    rewardClaims,
+    salesTransactions,
     updateManagerCommission 
   } = useApp();
 
@@ -55,13 +56,16 @@ export const ManagerProfileDrawer: React.FC<ManagerProfileDrawerProps> = ({
 
   const currentRate = manager.commissionRate ?? 10;
   const sales = manager.totalSalesGenerated || 0;
+  const hasLiveTxs = salesTransactions.some(tx => tx.managerId === manager.id);
 
   // Sum claimed / redeemed amounts
   const redeemedAmount = rewardClaims
     .filter(c => c.managerId === manager.id && (c.status === 'completed' || c.status === 'approved' || c.status === 'pending'))
     .reduce((sum, c) => sum + c.requiredAmount, 0);
 
-  const grossSalesCommission = Math.round(sales * (currentRate / 100));
+  const grossSalesCommission = hasLiveTxs
+    ? Math.max(0, Math.round(manager.totalRewardsEarned || 0))
+    : Math.round(sales * (currentRate / 100));
   const netWalletBalance = Math.max(0, grossSalesCommission - redeemedAmount);
 
   // Preview calculation based on input
