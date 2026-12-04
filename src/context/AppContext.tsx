@@ -496,6 +496,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  const resolveErpCustomerName = (customerRow: any): string => {
+    if (!customerRow) return '';
+    return String(
+      customerRow.shopName ||
+      customerRow.shop_name ||
+      customerRow.name ||
+      ''
+    ).trim();
+  };
+
   const findMatchingErpCustomer = (req: any, validCustomers: any[]): any | undefined => {
     const reqPurityCode = String(
       req.purity_customer_id || localStorage.getItem(`purit_converted_customer_${req.id}`) || ''
@@ -505,7 +515,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const reqPhone = normalizePhoneNumber(req.phone || '');
 
     return validCustomers.find((c: any) => {
-      if ((req.customer_id && c.id === req.customer_id) || c.id === req.id) return true;
+      if (
+        (req.erp_customer_id && c.id === req.erp_customer_id) ||
+        (req.customer_id && c.id === req.customer_id) ||
+        c.id === req.id
+      ) {
+        return true;
+      }
       if (reqPurityCode) {
         if (c.id === reqPurityCode) return true;
         if (String(c.orgId || '').trim().toUpperCase() === reqPurityCode) return true;
@@ -522,14 +538,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const fetchErpPresenceMap = async (
     requestsData: any[],
     custError: any
-  ): Promise<{ erpActiveMap: Map<string, boolean>; hasErpSnapshot: boolean }> => {
+  ): Promise<{
+    erpActiveMap: Map<string, boolean>;
+    erpNameMap: Map<string, string>;
+    hasErpSnapshot: boolean;
+  }> => {
     const erpActiveMap = new Map<string, boolean>();
+    const erpNameMap = new Map<string, string>();
     const targetIds = requestsData
       .filter((r: any) => ['approved', 'active', 'deactivated'].includes(String(r.status || '').toLowerCase()))
       .map((r: any) => r.id)
       .filter(Boolean);
 
     if (targetIds.length > 0) {
+      try {
+        const { data: nameRows, error: nameRpcErr } = await supabase.rpc(
+          'get_erp_customer_names_for_requests',
+          { request_ids: targetIds }
+        );
+        if (!nameRpcErr && Array.isArray(nameRows)) {
+          nameRows.forEach((row: { request_id?: string; erp_name?: string | null; erp_active?: boolean }) => {
+            if (row?.request_id) {
+              erpActiveMap.set(row.request_id, Boolean(row.erp_active));
+              if (row.erp_name && row.erp_name.trim()) {
+                erpNameMap.set(row.request_id, row.erp_name.trim());
+              }
+            }
+          });
+          return { erpActiveMap, erpNameMap, hasErpSnapshot: true };
+        }
+      } catch {
+        // Fall through to legacy presence RPC
+      }
+
       try {
         const { data: rpcRows, error: rpcErr } = await supabase.rpc('get_erp_active_customers_for_requests', {
           request_ids: targetIds,
@@ -540,14 +581,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               erpActiveMap.set(row.request_id, Boolean(row.erp_active));
             }
           });
-          return { erpActiveMap, hasErpSnapshot: true };
+          return { erpActiveMap, erpNameMap, hasErpSnapshot: true };
         }
       } catch {
         // Fallback to direct public.customers cross-check when RPC is not yet deployed
       }
     }
 
-    return { erpActiveMap, hasErpSnapshot: !custError };
+    return { erpActiveMap, erpNameMap, hasErpSnapshot: !custError };
   };
 
   const persistDeactivatedRequestsIfAdmin = async (
@@ -581,6 +622,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     managersList: Manager[] = allManagers,
     erpOptions?: {
       erpActiveMap?: Map<string, boolean>;
+      erpNameMap?: Map<string, string>;
       hasErpSnapshot?: boolean;
       scopeManagerIds?: Set<string>;
     }
@@ -596,6 +638,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     requestsData.forEach((req: any) => {
       const linkedCustomer =
+        (req.erp_customer_id ? customersById.get(req.erp_customer_id) : undefined) ||
         (req.customer_id ? customersById.get(req.customer_id) : undefined) ||
         customersById.get(req.id) ||
         findMatchingErpCustomer(req, validCustomers);
@@ -663,12 +706,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? new Date(ts).toISOString().split('T')[0]
         : new Date().toISOString().split('T')[0];
 
+      const erpResolvedName =
+        resolveErpCustomerName(linkedCustomer) ||
+        (erpOptions?.erpNameMap?.get(req.id) || '').trim();
+
       mapped.push({
         id: req.id,
         managerId: req.manager_id,
         managerName: mgr.name,
         managerReferralCode: mgr.referralCode,
-        restaurantName: req.shop_name || req.name || linkedCustomer?.shopName || 'Unnamed Restaurant',
+        restaurantName: erpResolvedName || req.shop_name || req.name || 'Unnamed Restaurant',
         ownerName: req.owner_name || req.contact_person || req.name || '',
         contactPerson: req.contact_person || req.owner_name || req.name || '',
         mobile: req.phone || linkedCustomer?.phone || '',
@@ -1368,9 +1415,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const dateStr = rawTimestamp.includes('T') ? rawTimestamp.split('T')[0] : rawTimestamp.slice(0, 10);
 
         const restaurantName =
+          resolveErpCustomerName(matchedCust) ||
           matchedRest?.restaurantName ||
-          matchedCust?.shopName ||
-          matchedCust?.name ||
           sale.customerName ||
           'Approved Restaurant';
 
@@ -1462,6 +1508,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const refreshedVData = n.verificationData
           ? {
               ...n.verificationData,
+              restaurantName: match.restaurantName || n.verificationData.restaurantName,
+              phone: match.mobile || n.verificationData.phone,
               managerName: match.managerName || n.verificationData.managerName,
               managerReferralCode: match.managerReferralCode || n.verificationData.managerReferralCode,
             }
@@ -1507,6 +1555,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           return {
             ...n,
+            message: match.forwardedByReferrer
+              ? `${match.referrerManagerName || 'Referring Manager'} verified and forwarded ${match.managerName}'s restaurant "${match.restaurantName}" (${match.mobile || 'No phone'}) for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`
+              : `${match.managerName} submitted "${match.restaurantName}" (${match.mobile || 'No phone'}). Requires Admin approval.`,
             verificationData: refreshedVData,
           };
         }
@@ -1525,6 +1576,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 : match.status === 'rejected'
                   ? ('rejected' as const)
                   : ('pending' as const),
+          };
+        }
+
+        if (n.recipientRole === 'manager' && n.kind === 'referral_bonus_credited') {
+          const creditedAmt = n.referralBonusAmount || match.referralBonusAmount || bonusAmt;
+          return {
+            ...n,
+            message: `₹${creditedAmt.toLocaleString('en-IN')} referral bonus credited for ${match.restaurantName}!`,
           };
         }
 
@@ -1875,9 +1934,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const reqData = reqRes.data || [];
       const custData = custRes.data || [];
-      const { erpActiveMap, hasErpSnapshot } = await fetchErpPresenceMap(reqData, custRes.error);
+      const { erpActiveMap, erpNameMap, hasErpSnapshot } = await fetchErpPresenceMap(reqData, custRes.error);
       const mapped = mapRequestsAndCustomers(reqData, custData, managersSource, {
         erpActiveMap,
+        erpNameMap,
         hasErpSnapshot,
       });
       await persistDeactivatedRequestsIfAdmin(reqData, mapped);
@@ -1958,9 +2018,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       const custData = custRes.data || [];
       const scopeManagerIds = new Set<string>([managerId, ...downlineIds]);
-      const { erpActiveMap, hasErpSnapshot } = await fetchErpPresenceMap(scopedReqData, custRes.error);
+      const { erpActiveMap, erpNameMap, hasErpSnapshot } = await fetchErpPresenceMap(scopedReqData, custRes.error);
       const mapped = mapRequestsAndCustomers(scopedReqData, custData, managersForMap, {
         erpActiveMap,
+        erpNameMap,
         hasErpSnapshot,
         scopeManagerIds,
       });
@@ -2442,9 +2503,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
-      const { erpActiveMap, hasErpSnapshot } = await fetchErpPresenceMap(reqData, custRes.error);
+      const { erpActiveMap, erpNameMap, hasErpSnapshot } = await fetchErpPresenceMap(reqData, custRes.error);
       const mappedRestaurants = mapRequestsAndCustomers(reqData, custData, mapped, {
         erpActiveMap,
+        erpNameMap,
         hasErpSnapshot,
       });
       const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(
@@ -2738,6 +2800,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       };
 
+      const handleErpCustomerRealtime = (payload: any) => {
+        if (payload?.eventType === 'UPDATE' && payload.new) {
+          const updated = payload.new as any;
+          if (
+            updated.route === 'manager_account' ||
+            updated.shopName === '[MANAGER_CREDENTIALS]'
+          ) {
+            return;
+          }
+          const updatedName = resolveErpCustomerName(updated);
+          const updatedPhone = normalizePhoneNumber(updated.phone || '');
+          const updatedPuritCode = String(updated.orgId || '').trim().toUpperCase();
+
+          if (updatedName) {
+            const matchedIds = new Set<string>();
+            setRestaurants(prev =>
+              prev.map(r => {
+                const restPhone = normalizePhoneNumber(r.mobile || '');
+                const matches =
+                  r.customerId === updated.id ||
+                  r.id === updated.id ||
+                  (r.mappedPurityId &&
+                    (r.mappedPurityId === updated.id ||
+                      r.mappedPurityId.toUpperCase() === updatedPuritCode ||
+                      String(updated.gstin || '').toUpperCase().includes(r.mappedPurityId.toUpperCase()))) ||
+                  (updatedPhone.length === 10 && restPhone === updatedPhone);
+
+                if (!matches) return r;
+                matchedIds.add(r.id);
+                if (r.customerId) matchedIds.add(r.customerId);
+                return {
+                  ...r,
+                  restaurantName: updatedName,
+                  mobile: updated.phone || r.mobile,
+                  email: updated.email || r.email,
+                  address: updated.address || r.address,
+                };
+              })
+            );
+
+            setSalesTransactions(prev =>
+              prev.map(tx =>
+                tx.restaurantId === updated.id || matchedIds.has(tx.restaurantId)
+                  ? { ...tx, restaurantName: updatedName }
+                  : tx
+              )
+            );
+          }
+        }
+        refreshRestaurants();
+      };
+
       // 4. Real-time updates on circle_restaurant_requests
       channels.push(
         supabase
@@ -2754,7 +2868,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .subscribe()
       );
 
-      // 5. Real-time updates on customers (approved restaurants & live sales balance)
+      // 5. Real-time INSERT/UPDATE/DELETE events on Purit ERP public.customers
       channels.push(
         supabase
           .channel(`realtime:customers:${scopeKey}`)
@@ -2765,7 +2879,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               schema: 'public',
               table: 'customers',
             },
-            refreshRestaurants
+            handleErpCustomerRealtime
           )
           .subscribe()
       );
