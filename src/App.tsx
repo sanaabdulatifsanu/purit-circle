@@ -29,6 +29,7 @@ import { AdminSalesAnalytics } from './components/admin/AdminSalesAnalytics';
 const MainLayout: React.FC = () => {
   const {
     isAuthenticated,
+    isAuthLoading,
     role,
     managerSubView,
     adminSubView,
@@ -39,7 +40,35 @@ const MainLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  // Show authentication screen immediately when opening the website
+  // Wait for Supabase / local session restoration before deciding Login vs Dashboard
+  if (isAuthLoading) {
+    return (
+      <div
+        role="status"
+        aria-label="Loading Purit Circle"
+        className="min-h-screen bg-[#FAF7F2] flex flex-col items-center justify-center p-6 selection:bg-[#D5AE62]/20 selection:text-[#113829]"
+      >
+        <div className="flex flex-col items-center gap-5 animate-in fade-in duration-200">
+          <img
+            src="/purit-circle-logo-green.png"
+            alt="Purit Circle"
+            className="h-14 sm:h-16 w-auto max-w-[220px] object-contain animate-pulse"
+          />
+          <div className="flex flex-col items-center gap-2.5">
+            <div
+              className="w-8 h-8 rounded-full border-[3px] border-[#113829]/20 border-t-[#113829] animate-spin"
+              aria-hidden="true"
+            />
+            <p className="text-xs font-medium text-[#113829]/80 tracking-wide">
+              Loading your workspace...
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Show authentication screen once session check resolves unauthenticated
   if (!isAuthenticated) {
     return <AuthenticationPage />;
   }

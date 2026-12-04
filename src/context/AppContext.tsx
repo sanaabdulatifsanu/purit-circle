@@ -23,6 +23,7 @@ import { supabase } from '../supabaseClient';
 
 interface AppContextType {
   isAuthenticated: boolean;
+  isAuthLoading: boolean;
   role: Role;
   setRole: (role: Role) => void;
   loginAsManager: (mobile?: string, password?: string) => Promise<{ success: boolean; message: string }>;
@@ -255,6 +256,7 @@ export const getPathForView = (role: Role, subView: string, isAuthenticated: boo
       case 'claims': return '/adminrewards';
       case 'notifications': return '/adminnotifications';
       case 'settings': return '/adminsettings';
+      case 'sales': return '/adminsales';
       default: return '/adminoverview';
     }
   } else {
@@ -264,6 +266,8 @@ export const getPathForView = (role: Role, subView: string, isAuthenticated: boo
       case 'claim': return '/claims';
       case 'referrals': return '/referrals';
       case 'profile': return '/profile';
+      case 'sales': return '/sales';
+      case 'earnings': return '/earnings';
       case 'notifications': return '/notifications';
       default: return '/overview';
     }
@@ -278,16 +282,47 @@ export const getViewForPath = (path: string): { role: Role; view: ManagerSubView
   if (clean === '/adminrewards' || clean === '/adminclaims') return { role: 'admin', view: 'rewards-claims' };
   if (clean === '/adminnotifications') return { role: 'admin', view: 'notifications' };
   if (clean === '/adminsettings') return { role: 'admin', view: 'settings' };
+  if (clean === '/adminsales') return { role: 'admin', view: 'sales' };
 
   if (clean === '/overview') return { role: 'manager', view: 'overview' };
   if (clean === '/restaurants') return { role: 'manager', view: 'restaurants' };
   if (clean === '/claims' || clean === '/claim') return { role: 'manager', view: 'claim' };
   if (clean === '/referrals') return { role: 'manager', view: 'referrals' };
   if (clean === '/profile') return { role: 'manager', view: 'profile' };
+  if (clean === '/sales') return { role: 'manager', view: 'sales' };
+  if (clean === '/earnings') return { role: 'manager', view: 'earnings' };
   if (clean === '/notifications') return { role: 'manager', view: 'notifications' };
 
   return null;
 };
+
+const VALID_MANAGER_VIEWS: ManagerSubView[] = [
+  'overview',
+  'restaurants',
+  'sales',
+  'earnings',
+  'claim',
+  'referrals',
+  'notifications',
+  'profile',
+];
+
+const VALID_ADMIN_VIEWS: AdminSubView[] = [
+  'overview',
+  'managers',
+  'referrals',
+  'restaurants',
+  'sales',
+  'rewards-claims',
+  'reward-config',
+  'referral-rewards',
+  'wallet',
+  'claims',
+  'payouts',
+  'notifications',
+  'reports',
+  'settings',
+];
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Parse initial route from browser URL; root (/) never auto-opens Admin dashboard
@@ -295,6 +330,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const initialAdminSaved = typeof window !== 'undefined' ? localStorage.getItem('purit_admin_authenticated') === 'true' : false;
   const initialAdminActive = initialAdminSaved && initialRoute?.role === 'admin';
 
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     return initialAdminActive;
   });
@@ -304,11 +340,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [managerSubView, setManagerSubView] = useState<ManagerSubView>(() => {
     if (initialRoute?.role === 'manager') return initialRoute.view as ManagerSubView;
+    try {
+      const saved = localStorage.getItem('purit_manager_subview') as ManagerSubView | null;
+      if (saved && VALID_MANAGER_VIEWS.includes(saved)) return saved;
+    } catch {
+      // Ignore storage error
+    }
     return 'overview';
   });
   const [isAddRestaurantModalOpen, setIsAddRestaurantModalOpen] = useState<boolean>(false);
   const [adminSubView, setAdminSubView] = useState<AdminSubView>(() => {
     if (initialRoute?.role === 'admin') return initialRoute.view as AdminSubView;
+    try {
+      const saved = localStorage.getItem('purit_admin_subview') as AdminSubView | null;
+      if (saved && VALID_ADMIN_VIEWS.includes(saved)) return saved;
+    } catch {
+      // Ignore storage error
+    }
     return 'overview';
   });
   const [claimsViewMode, setClaimsViewMode] = useState<'table' | 'pending-view'>('table');
@@ -2327,15 +2375,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Synchronize browser URL bar dynamically with the active screen
+  // Synchronize browser URL bar and persisted active tab only after auth restoration completes
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isAuthLoading) return;
     const currentSubView = role === 'admin' ? adminSubView : managerSubView;
     const targetPath = getPathForView(role, currentSubView, isAuthenticated);
+
+    if (isAuthenticated) {
+      try {
+        if (role === 'admin') {
+          localStorage.setItem('purit_admin_subview', adminSubView);
+        } else {
+          localStorage.setItem('purit_manager_subview', managerSubView);
+        }
+      } catch {
+        // Ignore storage error
+      }
+    }
 
     if (window.location.pathname !== targetPath) {
       window.history.pushState({ role, subView: currentSubView }, '', targetPath);
     }
-  }, [role, managerSubView, adminSubView, isAuthenticated]);
+  }, [role, managerSubView, adminSubView, isAuthenticated, isAuthLoading]);
 
   // Handle browser Back / Forward buttons
   useEffect(() => {
@@ -2384,45 +2445,57 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      const isAdminLocal = localStorage.getItem('purit_admin_authenticated') === 'true';
+    supabase.auth
+      .getSession()
+      .then(async ({ data: { session } }) => {
+        const isAdminLocal = localStorage.getItem('purit_admin_authenticated') === 'true';
 
-      if (session?.user) {
-        if (isAdminUser(session.user)) {
+        if (session?.user) {
+          if (isAdminUser(session.user)) {
+            if (isAdminLocal && allowInitialAdmin) {
+              setRole('admin');
+              setIsAuthenticated(true);
+            } else {
+              // Clear stale Admin System auth session so / always opens Manager Sign In / Sign Up
+              try {
+                await supabase.auth.signOut();
+              } catch (e) {
+                console.warn('Stale admin session signOut note:', e);
+              }
+              setRole('manager');
+              setIsAuthenticated(false);
+            }
+            return;
+          }
+
           if (isAdminLocal && allowInitialAdmin) {
             setRole('admin');
             setIsAuthenticated(true);
-          } else {
-            // Clear stale Admin System auth session so / always opens Manager Sign In / Sign Up
-            try {
-              await supabase.auth.signOut();
-            } catch (e) {
-              console.warn('Stale admin session signOut note:', e);
-            }
-            setRole('manager');
-            setIsAuthenticated(false);
+            return;
           }
-          return;
-        }
 
-        if (isAdminLocal && allowInitialAdmin) {
+          await loadManagerProfile(session.user.id, session.user);
+          fetchAllCircleManagers().then((mgrs) => {
+            fetchAllRestaurants(mgrs);
+          });
+        } else if (allowInitialAdmin) {
           setRole('admin');
           setIsAuthenticated(true);
-          return;
+        } else {
+          setRole('manager');
+          setIsAuthenticated(false);
         }
-
-        await loadManagerProfile(session.user.id, session.user);
-        fetchAllCircleManagers().then((mgrs) => {
-          fetchAllRestaurants(mgrs);
-        });
-      } else if (allowInitialAdmin) {
-        setRole('admin');
-        setIsAuthenticated(true);
-      } else {
-        setRole('manager');
-        setIsAuthenticated(false);
-      }
-    });
+      })
+      .catch((err) => {
+        console.warn('Session restoration error:', err);
+        if (!allowInitialAdmin) {
+          setRole('manager');
+          setIsAuthenticated(false);
+        }
+      })
+      .finally(() => {
+        setIsAuthLoading(false);
+      });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       const isAdminLocal = localStorage.getItem('purit_admin_authenticated') === 'true';
@@ -3303,6 +3376,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = async () => {
     localStorage.removeItem('purit_admin_authenticated');
+    localStorage.removeItem('purit_manager_subview');
+    localStorage.removeItem('purit_admin_subview');
     if (typeof window !== 'undefined') {
       try {
         sessionStorage.clear();
@@ -4127,6 +4202,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   return (
     <AppContext.Provider value={{
       isAuthenticated,
+      isAuthLoading,
       role,
       setRole,
       loginAsManager,
