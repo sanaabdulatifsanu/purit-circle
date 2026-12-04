@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   Bell,
@@ -23,10 +23,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
     notifications,
     markNotificationRead,
     managerSubView,
-    adminSubView,
-    setManagerSubView,
-    setAdminSubView,
-    setClaimsViewMode
+    adminSubView
   } = useApp();
 
   const isRestaurantScreen = role === 'manager' && managerSubView === 'restaurants';
@@ -68,6 +65,17 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
   const [copiedCode, setCopiedCode] = useState(false);
   const { canInstall, promptInstall, dismissInstall } = usePwaInstall();
 
+  useEffect(() => {
+    if (!showNotifDropdown) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowNotifDropdown(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showNotifDropdown]);
+
   const roleNotifs = notifications.filter(n => n.recipientRole === role);
   const unreadCount = roleNotifs.filter(n => !n.isRead).length;
 
@@ -106,9 +114,15 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
       {/* Notification Symbol with Dropdown */}
       <div className="relative">
         <button
-          onClick={() => setShowNotifDropdown(!showNotifDropdown)}
-          className="relative p-2 text-[#78847D] hover:text-[#123C32] bg-[#FFFFFF] hover:bg-[#FFFFFF]/80 rounded-xl transition-colors border border-[#E2E9E3] shadow-2xs hover:border-[#1B6B50]"
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setShowNotifDropdown(prev => !prev);
+          }}
+          className="relative p-2 text-[#78847D] hover:text-[#123C32] bg-[#FFFFFF] hover:bg-[#FFFFFF]/80 rounded-xl transition-colors border border-[#E2E9E3] shadow-2xs hover:border-[#1B6B50] cursor-pointer"
           aria-label="View notifications"
+          aria-expanded={showNotifDropdown}
           title="Notifications"
         >
           <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -120,54 +134,79 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         </button>
 
         {showNotifDropdown && (
-          <div className="fixed sm:absolute right-2 sm:right-0 top-16 sm:top-auto sm:mt-2 w-[calc(100vw-1rem)] sm:w-96 max-w-sm bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl shadow-elevated z-50 p-3 animate-in fade-in duration-150">
-            <div className="flex items-center justify-between pb-2 border-b border-[#E2E9E3]">
-              <h4 className="font-semibold text-sm text-[#123C32] flex items-center gap-1.5">
-                <Bell className="w-4 h-4 text-[#D5AE62]" /> Notifications ({unreadCount} unread)
-              </h4>
-              <button
-                onClick={() => roleNotifs.forEach(n => markNotificationRead(n.id))}
-                className="text-xs text-[#1B6B50] hover:underline font-medium"
-              >
-                Mark all read
-              </button>
-            </div>
+          <>
+            <div
+              className="fixed inset-0 z-[55] bg-[#202B27]/15"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setShowNotifDropdown(false);
+              }}
+              aria-hidden="true"
+            />
+            <div
+              role="dialog"
+              aria-label="Notifications"
+              onClick={(e) => e.stopPropagation()}
+              className="fixed sm:absolute right-2 sm:right-0 top-16 sm:top-auto sm:mt-2 w-[calc(100vw-1rem)] sm:w-96 max-w-sm bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl shadow-elevated z-[60] p-3 animate-in fade-in duration-150"
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-[#E2E9E3]">
+                <h4 className="font-semibold text-sm text-[#123C32] flex items-center gap-1.5">
+                  <Bell className="w-4 h-4 text-[#D5AE62]" /> Notifications ({unreadCount} unread)
+                </h4>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    roleNotifs.forEach(n => markNotificationRead(n.id));
+                  }}
+                  className="text-xs text-[#1B6B50] hover:underline font-medium cursor-pointer"
+                >
+                  Mark all read
+                </button>
+              </div>
 
-            <div className="max-h-72 overflow-y-auto divide-y divide-[#E2E9E3] mt-1">
-              {roleNotifs.length === 0 ? (
-                <p className="text-xs text-[#78847D] text-center py-6">No new notifications</p>
-              ) : (
-                roleNotifs.map(notif => (
-                  <div
-                    key={notif.id}
-                    onClick={() => markNotificationRead(notif.id)}
-                    className={`p-2.5 rounded-xl transition-colors cursor-pointer text-left ${notif.isRead ? 'opacity-70 hover:bg-[#F7F5EF]' : 'bg-[#F7F5EF]/60 hover:bg-[#F7F5EF]'}`}
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className={`font-semibold ${notif.type === 'success' ? 'text-[#21865A]' : notif.type === 'warning' ? 'text-[#D99A32]' : 'text-[#123C32]'}`}>
-                        {notif.title}
-                      </span>
-                      <span className="text-[10px] text-[#78847D]">{notif.timestamp}</span>
+              <div className="max-h-72 overflow-y-auto divide-y divide-[#E2E9E3] mt-1">
+                {roleNotifs.length === 0 ? (
+                  <p className="text-xs text-[#78847D] text-center py-6">No new notifications</p>
+                ) : (
+                  roleNotifs.map(notif => (
+                    <div
+                      key={notif.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        markNotificationRead(notif.id);
+                      }}
+                      className={`p-2.5 rounded-xl transition-colors cursor-pointer text-left ${notif.isRead ? 'opacity-70 hover:bg-[#F7F5EF]' : 'bg-[#F7F5EF]/60 hover:bg-[#F7F5EF]'}`}
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className={`font-semibold ${notif.type === 'success' ? 'text-[#21865A]' : notif.type === 'warning' ? 'text-[#D99A32]' : 'text-[#123C32]'}`}>
+                          {notif.title}
+                        </span>
+                        <span className="text-[10px] text-[#78847D]">{notif.timestamp}</span>
+                      </div>
+                      <p className="text-xs text-[#78847D] mt-1 line-clamp-2">{notif.message}</p>
                     </div>
-                    <p className="text-xs text-[#78847D] mt-1 line-clamp-2">{notif.message}</p>
-                  </div>
-                ))
-              )}
-            </div>
+                  ))
+                )}
+              </div>
 
-            <div className="pt-2 mt-2 border-t border-[#E2E9E3] text-center">
-              <button
-                onClick={() => {
-                  setShowNotifDropdown(false);
-                  if (role === 'manager') setManagerSubView('profile');
-                  else setAdminSubView('notifications');
-                }}
-                className="text-xs font-medium text-[#123C32] hover:text-[#1B6B50]"
-              >
-                Close
-              </button>
+              <div className="pt-2 mt-2 border-t border-[#E2E9E3] text-center">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setShowNotifDropdown(false);
+                  }}
+                  className="px-4 py-1.5 rounded-lg text-xs font-semibold text-[#123C32] hover:text-[#1B6B50] hover:bg-[#F7F5EF] transition-colors cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
             </div>
-          </div>
+          </>
         )}
       </div>
 
@@ -215,7 +254,11 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
   );
 
   return (
-    <header className="sticky top-0 z-30 bg-[#F7F5EF] px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 border-b border-[#E2E9E3]/70">
+    <header
+      className={`sticky top-0 ${
+        showNotifDropdown ? 'z-[60]' : 'z-30'
+      } bg-[#F7F5EF] px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 border-b border-[#E2E9E3]/70`}
+    >
       <div className="flex items-center justify-between gap-3 sm:gap-4 max-w-7xl mx-auto w-full">
         {/* Left: Mobile/Tablet Hamburger & Screen Heading */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
