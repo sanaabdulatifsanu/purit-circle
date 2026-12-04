@@ -67,7 +67,10 @@ export const AdminReferralRewards: React.FC = () => {
         <div className="md:hidden divide-y divide-[#E2E9E3]">
           {allManagers.filter(m => m.referredByCode).map(mgr => {
             const hasOutlets = mgr.referredRestaurantsCount > 0;
-            const isApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+            const isApproved =
+              Boolean(mgr.firstOrderBonusClaimed) ||
+              hasOutlets ||
+              localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
             const referrer = resolveReferrerInfo(mgr.referredByCode, allManagers, mgr.referredByName);
 
             return (
@@ -128,7 +131,10 @@ export const AdminReferralRewards: React.FC = () => {
             <tbody className="divide-y divide-[#E2E9E3]">
               {allManagers.filter(m => m.referredByCode).map(mgr => {
                 const hasOutlets = mgr.referredRestaurantsCount > 0;
-                const isApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+                const isApproved =
+                  Boolean(mgr.firstOrderBonusClaimed) ||
+                  hasOutlets ||
+                  localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
 
                 return (
                   <tr key={mgr.id} className="hover:bg-[#F7F5EF] transition-colors">

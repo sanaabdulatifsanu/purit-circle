@@ -15,15 +15,15 @@ import {
 import { Badge } from '../common/Badge';
 
 export const MyReferrals: React.FC = () => {
-  const { currentManager, allManagers, restaurants, directReferralBonus, directReferralThreshold } = useApp();
+  const { currentManager, allManagers, restaurants, directReferralBonus } = useApp();
   const [copied, setCopied] = useState(false);
 
   const formattedBonus = `₹${directReferralBonus.toLocaleString('en-IN')}`;
-  const formattedThreshold = `₹${directReferralThreshold.toLocaleString('en-IN')}`;
+  const myCode = (currentManager.referralCode || '').trim();
 
-  // Managers referred directly by current manager
+  // Managers referred directly by current manager (case-insensitive referral code match)
   const myReferredManagers = allManagers.filter(
-    m => m.referredByCode === currentManager.referralCode
+    m => m.referredByCode?.trim().toUpperCase() === myCode.toUpperCase()
   );
 
   const handleCopy = () => {
@@ -32,9 +32,66 @@ export const MyReferrals: React.FC = () => {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const getReferralStatus = (mgr: typeof myReferredManagers[number]) => {
+    const mgrRestaurants = restaurants.filter(
+      r =>
+        r.managerId === mgr.id ||
+        (mgr.name && r.managerName?.trim().toLowerCase() === mgr.name.trim().toLowerCase())
+    );
+    const activeCount = mgrRestaurants.filter(
+      r => r.status === 'active' || r.status === 'approved'
+    ).length;
+    const pendingCount = mgrRestaurants.filter(r => r.status === 'pending').length;
+    const approvedOutlets = Math.max(mgr.referredRestaurantsCount || 0, activeCount);
+    const totalOutlets = Math.max(approvedOutlets + pendingCount, mgr.referredRestaurantsCount || 0);
+
+    let localApproved = false;
+    try {
+      localApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+    } catch {
+      localApproved = false;
+    }
+
+    const isCredited =
+      Boolean(mgr.firstOrderBonusClaimed) ||
+      approvedOutlets > 0 ||
+      mgrRestaurants.some(r => Boolean(r.referralBonusCredited)) ||
+      localApproved;
+
+    return {
+      totalOutlets,
+      pendingCount,
+      isCredited,
+      earnedBonusText: isCredited ? formattedBonus : '₹0',
+    };
+  };
+
+  const referralSteps = [
+    {
+      step: 1,
+      title: 'Share Your Code',
+      description: `Copy your unique referral code (${myCode || 'A1007'}) and share it with a new manager.`,
+    },
+    {
+      step: 2,
+      title: 'Manager Sign Up & Login',
+      description: 'The new manager registers using your referral code and logs into Purit Circle.',
+    },
+    {
+      step: 3,
+      title: 'Onboard a Restaurant',
+      description: 'They add their first restaurant outlet through the app, and Admin verifies & approves it.',
+    },
+    {
+      step: 4,
+      title: `Earn ${formattedBonus} Bonus`,
+      description: `As soon as their onboarded restaurant is approved, ${formattedBonus} is automatically credited to your rewards wallet.`,
+    },
+  ];
+
   return (
-    <div className="space-y-6">
-      {/* Unique Referral Code Card (PRD Section 4 & Section 11) */}
+    <div className="space-y-4 sm:space-y-6">
+      {/* Unique Referral Code Card */}
       <div className="bg-gradient-to-br from-[#123C32] to-[#1B6B50] text-white rounded-2xl p-4 sm:p-6 shadow-elevated border border-[#1B6B50] relative overflow-hidden">
         <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-radial from-[#D5AE62]/20 to-transparent pointer-events-none" />
 
@@ -42,10 +99,10 @@ export const MyReferrals: React.FC = () => {
         <div className="relative z-10 flex flex-col gap-3 sm:hidden">
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-white">
-              Refer &amp; Earn ₹2,000
+              Refer &amp; Earn {formattedBonus}
             </h2>
-            <p className="text-xs text-[#E2E9E3]/90 leading-snug line-clamp-2">
-              Share your code with new managers to earn ₹2,000 on their first qualifying order.
+            <p className="text-xs text-[#E2E9E3]/90 leading-snug">
+              Share your code with new managers and earn {formattedBonus} once they sign up and onboard their first restaurant.
             </p>
           </div>
 
@@ -70,10 +127,10 @@ export const MyReferrals: React.FC = () => {
               <Sparkles className="w-3.5 h-3.5" /> Direct Incentive Rule
             </div>
             <h2 className="text-xl font-bold text-white">
-              Your Exclusive Referral Code
+              Refer &amp; Earn {formattedBonus}
             </h2>
             <p className="text-xs text-[#E2E9E3]/90 leading-relaxed">
-              Every new manager is required to register with a valid referral code. Share your code to onboard colleagues and earn a one-time {formattedBonus} bonus on their first qualifying restaurant order.
+              Share your code with new managers and earn a one-time {formattedBonus} bonus once they sign up and onboard their first restaurant.
             </p>
           </div>
 
@@ -96,6 +153,42 @@ export const MyReferrals: React.FC = () => {
         </div>
       </div>
 
+      {/* How Refer & Earn Works - Step-by-Step Guide */}
+      <div className="purity-card p-4 sm:p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-[#123C32]/10 text-[#123C32] flex items-center justify-center shrink-0">
+              <Gift className="w-4 h-4 text-[#1B6B50]" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-[#123C32]">How Refer &amp; Earn Works</h3>
+              <p className="text-[11px] text-[#78847D] break-words">
+                4 simple steps to unlock your one-time {formattedBonus} bonus per referred manager
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+          {referralSteps.map(item => (
+            <div
+              key={item.step}
+              className="p-3 rounded-xl bg-[#F7F5EF]/75 border border-[#E2E9E3] flex sm:flex-col items-start gap-2.5 sm:gap-2 min-w-0"
+            >
+              <span className="w-6 h-6 rounded-full bg-[#123C32] text-[#D5AE62] text-xs font-black flex items-center justify-center shrink-0">
+                {item.step}
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#123C32] break-words">{item.title}</div>
+                <p className="text-[11px] text-[#78847D] leading-relaxed mt-0.5 break-words">
+                  {item.description}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* My Referred Managers List Table */}
       <div className="purity-card overflow-hidden">
         <div className="p-4 border-b border-[#E2E9E3] flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#F7F5EF]/50">
@@ -115,12 +208,7 @@ export const MyReferrals: React.FC = () => {
             {/* Mobile Card List (Zero Horizontal Scroll) */}
             <div className="md:hidden divide-y divide-[#E2E9E3]">
               {myReferredManagers.map(mgr => {
-                const managerRestaurants = restaurants.filter(
-                  r => (r.managerId === mgr.id || (mgr.name && r.managerName?.toLowerCase() === mgr.name.toLowerCase())) && r.status === 'active'
-                );
-                const approvedOutlets = Math.max(mgr.referredRestaurantsCount || 0, managerRestaurants.length);
-                const hasOutlets = approvedOutlets > 0;
-                const isApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+                const { totalOutlets, pendingCount, isCredited, earnedBonusText } = getReferralStatus(mgr);
 
                 return (
                   <div key={mgr.id} className="p-3.5 space-y-2 text-xs min-w-0">
@@ -131,20 +219,25 @@ export const MyReferrals: React.FC = () => {
                           <span className="font-mono font-bold text-[#1B6B50]">{mgr.referralCode}</span> • {mgr.mobile} • {mgr.registeredDate}
                         </div>
                       </div>
-                      <span className="font-bold text-[#123C32] shrink-0">
-                        ₹{mgr.totalSalesGenerated.toLocaleString('en-IN')}
+                      <span
+                        className={`font-bold shrink-0 ${
+                          isCredited ? 'text-[#21865A]' : 'text-[#123C32]'
+                        }`}
+                      >
+                        {earnedBonusText}
                       </span>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                       <span className="font-medium text-[#202B27]">
-                        {approvedOutlets} {approvedOutlets === 1 ? 'outlet' : 'outlets'}
+                        {totalOutlets} {totalOutlets === 1 ? 'outlet' : 'outlets'}
+                        {!isCredited && pendingCount > 0 ? ' (pending)' : ''}
                       </span>
-                      {isApproved ? (
+                      {isCredited ? (
                         <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[10px]">
-                          <CheckCircle2 className="w-3 h-3" /> ₹2,000 Credited
+                          <CheckCircle2 className="w-3 h-3" /> Approved / Credited
                         </span>
-                      ) : hasOutlets ? (
+                      ) : pendingCount > 0 ? (
                         <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[10px]">
                           <Clock className="w-3 h-3" /> Pending Admin Approval
                         </span>
@@ -167,19 +260,14 @@ export const MyReferrals: React.FC = () => {
                     <th className="py-3 px-4">Manager Name</th>
                     <th className="py-3 px-4">Referral Code</th>
                     <th className="py-3 px-4">Joined Date</th>
-                    <th className="py-3 px-4">Referred Restaurants</th>
-                    <th className="py-3 px-4">Total Sales</th>
+                    <th className="py-3 px-4">Onboarded Outlets</th>
+                    <th className="py-3 px-4 text-right">Bonus Earned</th>
                     <th className="py-3 px-4 text-center">{formattedBonus} Referral Bonus Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E9E3]">
                   {myReferredManagers.map(mgr => {
-                    const managerRestaurants = restaurants.filter(
-                      r => (r.managerId === mgr.id || (mgr.name && r.managerName?.toLowerCase() === mgr.name.toLowerCase())) && r.status === 'active'
-                    );
-                    const approvedOutlets = Math.max(mgr.referredRestaurantsCount || 0, managerRestaurants.length);
-                    const hasOutlets = approvedOutlets > 0;
-                    const isApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+                    const { totalOutlets, pendingCount, isCredited, earnedBonusText } = getReferralStatus(mgr);
 
                     return (
                       <tr key={mgr.id} className="hover:bg-[#F7F5EF] transition-colors">
@@ -197,25 +285,32 @@ export const MyReferrals: React.FC = () => {
                         </td>
 
                         <td className="py-3 px-4 font-medium text-[#202B27]">
-                          {approvedOutlets} {approvedOutlets === 1 ? 'outlet' : 'outlets'}
+                          {totalOutlets} {totalOutlets === 1 ? 'outlet' : 'outlets'}
+                          {!isCredited && pendingCount > 0 ? (
+                            <span className="text-[10px] text-[#D99A32] ml-1">(pending)</span>
+                          ) : null}
                         </td>
 
-                        <td className="py-3 px-4 font-bold text-[#123C32]">
-                          ₹{mgr.totalSalesGenerated.toLocaleString('en-IN')}
+                        <td
+                          className={`py-3 px-4 text-right font-bold ${
+                            isCredited ? 'text-[#21865A]' : 'text-[#123C32]'
+                          }`}
+                        >
+                          {earnedBonusText}
                         </td>
 
                         <td className="py-3 px-4 text-center">
-                          {isApproved ? (
+                          {isCredited ? (
                             <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Credited
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Approved / Credited
                             </span>
-                          ) : hasOutlets ? (
+                          ) : pendingCount > 0 ? (
                             <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[11px]">
                               <Clock className="w-3.5 h-3.5" /> Pending Admin Approval
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 bg-[#78847D]/10 text-[#78847D] border border-[#78847D]/30 px-2.5 py-0.5 rounded-full font-medium text-[11px]">
-                              <Clock className="w-3.5 h-3.5" /> Awaiting Restaurant Onboarding
+                              <Clock className="w-3.5 h-3.5" /> Awaiting Onboarding
                             </span>
                           )}
                         </td>

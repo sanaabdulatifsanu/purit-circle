@@ -82,27 +82,41 @@ export const ManagerOverview: React.FC = () => {
   });
 
   const peopleItems = userReferredPeople.map(p => {
-    // Check if the referred manager has onboarded any approved restaurant
-    const managerRestaurants = restaurants.filter(
-      r => (r.managerId === p.id || (p.name && r.managerName?.toLowerCase() === p.name.toLowerCase())) && r.status === 'active'
+    const mgrAllRestaurants = restaurants.filter(
+      r => r.managerId === p.id || (p.name && r.managerName?.trim().toLowerCase() === p.name.trim().toLowerCase())
     );
-    const approvedCount = Math.max(p.referredRestaurantsCount || 0, managerRestaurants.length);
-    const hasOnboardedOutlets = approvedCount > 0;
-    // Check if admin approved the ₹2,000 bonus
-    const isBonusApproved = localStorage.getItem(`purit_bonus_approved_${p.id}`) === 'true';
+    const activeCountForMgr = mgrAllRestaurants.filter(
+      r => r.status === 'active' || r.status === 'approved'
+    ).length;
+    const pendingCountForMgr = mgrAllRestaurants.filter(r => r.status === 'pending').length;
+    const approvedCount = Math.max(p.referredRestaurantsCount || 0, activeCountForMgr);
+    const totalSubmitted = Math.max(approvedCount + pendingCountForMgr, p.referredRestaurantsCount || 0);
+
+    let localApproved = false;
+    try {
+      localApproved = localStorage.getItem(`purit_bonus_approved_${p.id}`) === 'true';
+    } catch {
+      localApproved = false;
+    }
+
+    const isBonusApproved =
+      Boolean(p.firstOrderBonusClaimed) ||
+      approvedCount > 0 ||
+      mgrAllRestaurants.some(r => Boolean(r.referralBonusCredited)) ||
+      localApproved;
 
     let statusLabel = 'Awaiting Restaurant Onboarding';
     let statusKind: 'pending' | 'qualified' | 'in_progress' = 'pending';
 
-    if (!hasOnboardedOutlets) {
-      statusLabel = 'Awaiting Restaurant Onboarding';
-      statusKind = 'pending';
-    } else if (!isBonusApproved) {
+    if (isBonusApproved) {
+      statusLabel = 'Approved / Credited';
+      statusKind = 'qualified';
+    } else if (pendingCountForMgr > 0) {
       statusLabel = 'Pending Admin Approval';
       statusKind = 'in_progress';
     } else {
-      statusLabel = 'Bonus Credited';
-      statusKind = 'qualified';
+      statusLabel = 'Awaiting Restaurant Onboarding';
+      statusKind = 'pending';
     }
 
     return {
@@ -112,9 +126,9 @@ export const ManagerOverview: React.FC = () => {
       subtext: `Manager Code: ${p.referralCode} • Mobile: ${p.mobile}`,
       status: statusKind,
       statusLabel,
-      hasOnboardedOutlets,
+      hasOnboardedOutlets: totalSubmitted > 0,
       isBonusApproved,
-      salesText: hasOnboardedOutlets ? `${approvedCount} outlet${approvedCount > 1 ? 's' : ''} onboarded` : '0 outlets onboarded',
+      salesText: totalSubmitted > 0 ? `${totalSubmitted} outlet${totalSubmitted > 1 ? 's' : ''} onboarded` : '0 outlets onboarded',
       pointsText: isBonusApproved ? '+2,000 pts' : '0 pts',
       rewardCashText: isBonusApproved ? '₹2,000 Direct Bonus' : '₹0',
       date: p.registeredDate

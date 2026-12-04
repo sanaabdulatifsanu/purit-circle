@@ -192,9 +192,13 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
             {filteredGroups.map(group =>
               group.referredManagers.map(mgr => {
                 const outlets = getOutletsForManager(mgr.id, mgr.name);
-                const activeOutlets = outlets.filter(o => o.status === 'active');
+                const activeOutlets = outlets.filter(o => o.status === 'active' || o.status === 'approved');
                 const hasApprovedOutlets = activeOutlets.length > 0 || (mgr.referredRestaurantsCount > 0);
-                const isBonusApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+                const isBonusApproved =
+                  Boolean(mgr.firstOrderBonusClaimed) ||
+                  hasApprovedOutlets ||
+                  outlets.some(o => Boolean(o.referralBonusCredited)) ||
+                  localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
 
                 return (
                   <div key={mgr.id} className="p-3.5 space-y-2 text-xs min-w-0">
@@ -258,9 +262,13 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                 {filteredGroups.map(group => (
                   group.referredManagers.map((mgr, idx) => {
                     const outlets = getOutletsForManager(mgr.id, mgr.name);
-                    const activeOutlets = outlets.filter(o => o.status === 'active');
+                    const activeOutlets = outlets.filter(o => o.status === 'active' || o.status === 'approved');
                     const hasApprovedOutlets = activeOutlets.length > 0 || (mgr.referredRestaurantsCount > 0);
-                    const isBonusApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+                    const isBonusApproved =
+                      Boolean(mgr.firstOrderBonusClaimed) ||
+                      hasApprovedOutlets ||
+                      outlets.some(o => Boolean(o.referralBonusCredited)) ||
+                      localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
                     const isFirst = idx === 0;
 
                     return (
