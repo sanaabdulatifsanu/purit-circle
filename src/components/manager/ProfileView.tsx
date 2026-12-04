@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { useApp, resolveReferrerInfo } from '../../context/AppContext';
+import React, { useState, useEffect } from 'react';
+import { useApp, resolveReferrerInfo, isInitialSystemReferralCode } from '../../context/AppContext';
+import { supabase } from '../../supabaseClient';
 import { User, ShieldCheck, Phone, Hash, Calendar, Building2, Check, Pencil, LogOut } from 'lucide-react';
 import { Badge } from '../common/Badge';
 
@@ -7,6 +8,56 @@ export const ProfileView: React.FC = () => {
   const { currentManager, allManagers, logout } = useApp();
   const [isEditing, setIsEditing] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
+  const [lookedUpReferrerName, setLookedUpReferrerName] = useState<string | null>(null);
+
+  const referrer = resolveReferrerInfo(
+    currentManager.referredByCode,
+    allManagers,
+    lookedUpReferrerName || currentManager.referredByName
+  );
+
+  useEffect(() => {
+    const refCode = (currentManager.referredByCode || '').trim();
+    if (!refCode || isInitialSystemReferralCode(refCode)) {
+      setLookedUpReferrerName(null);
+      return;
+    }
+
+    const existing = resolveReferrerInfo(refCode, allManagers, currentManager.referredByName);
+    if (existing.name && !/^Manager(\s*\([^)]*\))?$/i.test(existing.name.trim())) {
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('circle_managers')
+          .select('*')
+          .ilike('referral_code', refCode)
+          .maybeSingle();
+        if (cancelled || !data) return;
+        const resolvedName = (data.full_name || data.name || '').trim();
+        if (resolvedName && !/^Manager(\s*\([^)]*\))?$/i.test(resolvedName)) {
+          setLookedUpReferrerName(resolvedName);
+        }
+      } catch {
+        // Ignore fallback lookup errors
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentManager.referredByCode, currentManager.referredByName, allManagers]);
+
+  const cleanReferrerName = referrer.name
+    .replace(new RegExp(`\\s*\\(${referrer.code}\\)\\s*$`, 'i'), '')
+    .trim();
+  const formattedReferredBy =
+    !referrer.code || referrer.code === '—'
+      ? cleanReferrerName || 'Direct / Unassigned'
+      : `${cleanReferrerName || 'Manager'} (${referrer.code})`;
 
   const [bankInfo, setBankInfo] = useState({
     accountHolder: currentManager.name,
@@ -38,7 +89,7 @@ export const ProfileView: React.FC = () => {
               <Badge status={currentManager.status} size="sm" />
             </div>
             <p className="text-xs text-[#78847D] mt-0.5">
-              Manager Referral Code: <span className="font-mono font-bold text-[#D5AE62]">{currentManager.referralCode}</span>
+              Your Code: <span className="font-mono font-bold text-[#D5AE62]">{currentManager.referralCode}</span>
             </p>
           </div>
         </div>
@@ -71,18 +122,9 @@ export const ProfileView: React.FC = () => {
 
             <div>
               <span className="text-[#78847D] block">Referred By:</span>
-              {(() => {
-                const referrer = resolveReferrerInfo(
-                  currentManager.referredByCode,
-                  allManagers,
-                  currentManager.referredByName
-                );
-                return (
-                  <span className="font-semibold text-[#1B6B50]">
-                    {referrer.name} ({referrer.code})
-                  </span>
-                );
-              })()}
+              <span className="font-semibold text-[#1B6B50]">
+                {formattedReferredBy}
+              </span>
             </div>
           </div>
         </div>

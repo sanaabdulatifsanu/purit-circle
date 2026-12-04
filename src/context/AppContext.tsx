@@ -144,6 +144,14 @@ export const isInitialSystemReferralCode = (code?: string | null): boolean => {
   return clean === '1001' || clean === 'ROOT' || clean === 'ADMIN';
 };
 
+const isPlaceholderReferrerName = (name?: string | null, code?: string): boolean => {
+  const clean = (name || '').trim();
+  if (!clean) return true;
+  if (/^Manager(\s*\([^)]*\))?$/i.test(clean)) return true;
+  if (code && clean.toUpperCase() === `MANAGER (${code.toUpperCase()})`) return true;
+  return false;
+};
+
 // Strictly resolve referrer name and code without stripping 'A' or defaulting 1001 to Sana Abdulatif
 export const resolveReferrerInfo = (
   referredByCode?: string | null,
@@ -163,14 +171,19 @@ export const resolveReferrerInfo = (
     const exactMatch = managers.find(
       m => m.referralCode?.trim().toUpperCase() === cleanCode
     );
-    if (exactMatch) {
+    if (exactMatch && !isPlaceholderReferrerName(exactMatch.name, cleanCode)) {
       return {
-        name: exactMatch.name,
+        name: exactMatch.name.trim(),
         code: exactMatch.referralCode,
       };
     }
+
+    const strippedStored = (storedReferredByName || '')
+      .replace(new RegExp(`\\s*\\(${cleanCode}\\)\\s*$`, 'i'), '')
+      .trim();
+
     return {
-      name: storedReferredByName?.trim() || `Manager (${cleanCode})`,
+      name: !isPlaceholderReferrerName(strippedStored, cleanCode) ? strippedStored : 'Manager',
       code: cleanCode,
     };
   }
@@ -1981,18 +1994,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       let manager: Manager;
+      const rawRefCode = (profile?.referred_by || authUser?.user_metadata?.referred_by || '').trim();
+      let uplineLookupManagers = allManagers;
+      let uplineResolvedName: string | null = profile?.referred_by_name || null;
+
+      if (rawRefCode && !isInitialSystemReferralCode(rawRefCode)) {
+        const alreadyInList = allManagers.find(
+          m => m.referralCode?.trim().toUpperCase() === rawRefCode.toUpperCase()
+        );
+        if (!alreadyInList) {
+          try {
+            const { data: uplineRow } = await supabase
+              .from('circle_managers')
+              .select('*')
+              .ilike('referral_code', rawRefCode)
+              .maybeSingle();
+            const fetchedUplineName = (uplineRow?.full_name || uplineRow?.name || '').trim();
+            if (fetchedUplineName) {
+              uplineResolvedName = fetchedUplineName;
+              uplineLookupManagers = [
+                ...allManagers,
+                {
+                  ...EMPTY_MANAGER,
+                  id: uplineRow.id || `upline_${rawRefCode}`,
+                  name: fetchedUplineName,
+                  referralCode: uplineRow.referral_code || rawRefCode.toUpperCase(),
+                },
+              ];
+            }
+          } catch {
+            // Fall back to existing state if upline query is unavailable
+          }
+        }
+      }
 
       if (profile) {
         const refBonus = Number(profile.referral_bonus) || 0;
         const resolvedRef = profile.referred_by
-          ? resolveReferrerInfo(profile.referred_by, allManagers, profile.referred_by_name)
+          ? resolveReferrerInfo(profile.referred_by, uplineLookupManagers, uplineResolvedName)
           : null;
         manager = {
           id: profile.id,
-          name: profile.name || 'Manager',
+          name: profile.full_name || profile.name || 'Manager',
           mobile: profile.phone || '',
           referralCode: profile.referral_code,
-          referredByCode: resolvedRef ? (isInitialSystemReferralCode(profile.referred_by) ? INITIAL_SYSTEM_REFERRER_CODE : profile.referred_by) : undefined,
+          referredByCode: resolvedRef ? (isInitialSystemReferralCode(profile.referred_by) ? INITIAL_SYSTEM_REFERRER_CODE : resolvedRef.code) : undefined,
           referredByName: resolvedRef?.name,
           registeredDate: profile.created_at ? profile.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
           status: 'active',
@@ -2010,7 +2056,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const metaPhone = authUser?.user_metadata?.phone || '';
         const metaReferredBy = authUser?.user_metadata?.referred_by || null;
         const resolvedRef = metaReferredBy
-          ? resolveReferrerInfo(metaReferredBy, allManagers)
+          ? resolveReferrerInfo(metaReferredBy, uplineLookupManagers, uplineResolvedName)
           : null;
 
         const { data: newRow } = await supabase
@@ -2030,12 +2076,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const finalReferredBy = newRow?.referred_by || metaReferredBy || undefined;
         manager = {
           id: userId,
-          name: newRow?.name || metaName,
+          name: newRow?.full_name || newRow?.name || metaName,
           mobile: newRow?.phone || metaPhone,
           referralCode: newRow?.referral_code || autoCode,
           referredByCode: finalReferredBy,
           referredByName: finalReferredBy
-            ? resolveReferrerInfo(finalReferredBy, allManagers).name
+            ? resolveReferrerInfo(finalReferredBy, uplineLookupManagers, uplineResolvedName).name
             : resolvedRef?.name,
           registeredDate: new Date().toISOString().split('T')[0],
           status: 'active',
@@ -2152,10 +2198,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
             return {
               id: m.id,
-              name: m.name || 'Manager',
+              name: m.full_name || m.name || 'Manager',
               mobile: m.phone || '',
               referralCode: m.referral_code,
               referredByCode: m.referred_by || undefined,
+              referredByName: m.referred_by_name || undefined,
               registeredDate: m.created_at ? m.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
               status: 'active',
               referredRestaurantsCount: 0,
@@ -2256,6 +2303,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       setAllManagers(mapped);
+
+      if (currentManager?.id) {
+        const matchedSelf = mapped.find(m => m.id === currentManager.id);
+        if (matchedSelf?.referredByName && !isPlaceholderReferrerName(matchedSelf.referredByName, matchedSelf.referredByCode)) {
+          setCurrentManager(prev =>
+            prev?.id === matchedSelf.id
+              ? {
+                  ...prev,
+                  referredByName: matchedSelf.referredByName,
+                  referredByCode: matchedSelf.referredByCode || prev.referredByCode,
+                }
+              : prev
+          );
+        }
+      }
+
       return mapped;
     } catch (err) {
       console.error('Exception fetching all circle managers:', err);
