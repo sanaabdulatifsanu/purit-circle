@@ -3,8 +3,6 @@ import { useApp } from '../../context/AppContext';
 import {
   Bell,
   Menu,
-  Copy,
-  Check,
   Phone,
   Download,
   X
@@ -25,8 +23,6 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
     managerSubView,
     adminSubView
   } = useApp();
-
-  const isRestaurantScreen = role === 'manager' && managerSubView === 'restaurants';
 
   const getScreenTitle = () => {
     if (role === 'manager') {
@@ -62,7 +58,6 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
   };
 
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
   const { canInstall, promptInstall, dismissInstall } = usePwaInstall();
 
   useEffect(() => {
@@ -78,13 +73,6 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
 
   const roleNotifs = notifications.filter(n => n.recipientRole === role);
   const unreadCount = roleNotifs.filter(n => !n.isRead).length;
-
-  const handleCopyCode = () => {
-    const code = role === 'manager' ? currentManager.referralCode : '1001';
-    navigator.clipboard.writeText(code);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
 
   const actionControls = (
     <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
@@ -210,46 +198,19 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         )}
       </div>
 
-      {/* On My Restaurants screen: show ONLY Purity contact number. On all other screens: show Code */}
-      {isRestaurantScreen ? (
+      {/* Support contact pill consistently shown across all Manager screens */}
+      {role === 'manager' && (
         <a
-          href="tel:9633231212"
-          className="flex items-center gap-1.5 sm:gap-2 bg-[#FFFFFF] hover:bg-[#123C32]/5 border border-[#E2E9E3] hover:border-[#1B6B50] px-2.5 sm:px-3 py-1.5 rounded-xl transition-all shadow-2xs shrink-0 group text-[#123C32]"
+          href="tel:+919633231212"
+          className="flex items-center gap-1.5 sm:gap-2 bg-[#FFFFFF] hover:bg-[#123C32]/5 border border-[#E2E9E3] hover:border-[#1B6B50] px-2.5 sm:px-3 py-1.5 rounded-xl transition-all shadow-2xs shrink-0 group text-[#123C32] whitespace-nowrap"
           title="Call Purity Support: 9633231212"
         >
-          <Phone className="w-3.5 h-3.5 text-[#1B6B50] group-hover:scale-110 transition-transform" />
-          <span className="hidden sm:inline text-xs font-semibold text-[#78847D] group-hover:text-[#123C32]">
-            Purity:
-          </span>
-          <span className="font-mono text-xs sm:text-sm font-bold text-[#123C32]">
+          <Phone className="w-3.5 h-3.5 text-[#1B6B50] group-hover:scale-110 transition-transform shrink-0" />
+          <span className="text-xs sm:text-sm font-semibold text-stone-900 tracking-tight">
             9633231212
           </span>
         </a>
-      ) : role === 'manager' ? (
-        /* Code number badge - on manager screens (except My Restaurants where Purity support phone is displayed) */
-        <div
-          onClick={handleCopyCode}
-          className="cursor-pointer group flex items-center gap-1.5 sm:gap-2 bg-[#FFFFFF] hover:bg-[#D5AE62]/10 border border-[#E2E9E3] hover:border-[#D5AE62] px-2.5 sm:px-3.5 py-1.5 rounded-xl transition-all shadow-2xs shrink-0"
-          title="Click to copy your code"
-        >
-          <span className="hidden sm:inline text-xs font-semibold text-[#78847D] group-hover:text-[#123C32]">
-            Your Code:
-          </span>
-          <span className="sm:hidden text-[10px] font-semibold text-[#78847D]">
-            Code:
-          </span>
-          <span className="font-mono text-xs sm:text-sm font-bold text-[#123C32] bg-[#F7F5EF] px-1.5 sm:px-2 py-0.5 rounded-lg border border-[#E2E9E3]">
-            {currentManager.referralCode}
-          </span>
-          {copiedCode ? (
-            <span className="text-[10px] font-bold text-[#21865A] bg-[#21865A]/10 px-1 py-0.5 rounded flex items-center gap-0.5">
-              <Check className="w-3 h-3" /> <span className="hidden sm:inline">Copied!</span>
-            </span>
-          ) : (
-            <Copy className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#78847D] group-hover:text-[#D5AE62] transition-colors" />
-          )}
-        </div>
-      ) : null}
+      )}
     </div>
   );
 
