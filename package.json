@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "npx tsc && npx vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "purge:orphans": "node scripts/purge-orphaned-auth-users.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

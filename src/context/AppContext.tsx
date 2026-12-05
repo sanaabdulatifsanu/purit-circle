@@ -4022,15 +4022,72 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       }
 
-      // Block deactivated managers from re-registering with the same mobile number or email
-      const isDeactivatedPhone =
-        (await checkManagerDeactivatedByIdentifier(rawIdentifier)) ||
-        (cleanPhone !== rawIdentifier && (await checkManagerDeactivatedByIdentifier(cleanPhone)));
-      if (isDeactivatedPhone) {
-        setAuthNotice(DEACTIVATED_MANAGER_MESSAGE);
+      // 0. Check public.circle_managers first for the entered mobile number (blocks active duplicates & deactivated managers)
+      const checkEligibility = async (identifier: string): Promise<{
+        existsInManagers: boolean;
+        isDeactivated: boolean;
+      }> => {
+        const norm = normalizePhoneNumber(identifier);
+        const localMatch = allManagers.find(m => norm && normalizePhoneNumber(m.mobile || '') === norm);
+        if (localMatch) {
+          return {
+            existsInManagers: true,
+            isDeactivated: isManagerRecordDeactivated(localMatch),
+          };
+        }
+
+        try {
+          const { data: elig, error: eligErr } = await supabase.rpc('check_manager_registration_eligibility', {
+            identifier_input: identifier,
+          });
+          if (!eligErr && elig && typeof elig === 'object') {
+            return {
+              existsInManagers: Boolean(elig.exists_in_managers),
+              isDeactivated: Boolean(elig.is_deactivated),
+            };
+          }
+        } catch {
+          // Fallback if new RPC isn't deployed yet
+        }
+
+        const isDeactivated = await checkManagerDeactivatedByIdentifier(identifier);
+        if (isDeactivated) {
+          return { existsInManagers: true, isDeactivated: true };
+        }
+
+        try {
+          const { data: rows } = await supabase
+            .from('circle_managers')
+            .select('id, phone, status, is_active')
+            .limit(200);
+          if (Array.isArray(rows)) {
+            const matchedRow = rows.find((r: any) => norm && normalizePhoneNumber(r?.phone || '') === norm);
+            if (matchedRow) {
+              return {
+                existsInManagers: true,
+                isDeactivated: isManagerRecordDeactivated(matchedRow),
+              };
+            }
+          }
+        } catch {
+          // Non-blocking fallback
+        }
+
+        return { existsInManagers: false, isDeactivated: false };
+      };
+
+      const initialEligibility = await checkEligibility(cleanPhone);
+      if (initialEligibility.existsInManagers) {
+        if (initialEligibility.isDeactivated) {
+          setAuthNotice(DEACTIVATED_MANAGER_MESSAGE);
+          return {
+            success: false,
+            message: DEACTIVATED_MANAGER_MESSAGE,
+          };
+        }
         return {
           success: false,
-          message: DEACTIVATED_MANAGER_MESSAGE,
+          message: 'An account with this mobile number or email is already registered. Please sign in.',
         };
       }
 
@@ -4088,28 +4145,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       pendingSignupPhoneRef.current = cleanPhone;
 
-      // 1. Supabase Auth signup
-      const { data: authResult, error: authError } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: {
-            name: data.name.trim(),
-            phone: cleanPhone,
-            referral_code: newReferralCode,
-            referred_by: validReferrerCode,
-            signup_password: password,
-          }
-        }
-      });
+      const performAuthSignup = () =>
+        supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: {
+              name: data.name.trim(),
+              phone: cleanPhone,
+              referral_code: newReferralCode,
+              referred_by: validReferrerCode,
+              signup_password: password,
+            },
+          },
+        });
 
-      if (authError) {
-        if (authError.message.toLowerCase().includes('already registered')) {
-          const isDeactivatedExisting =
-            (await checkManagerDeactivatedByIdentifier(rawIdentifier)) ||
-            (await checkManagerDeactivatedByIdentifier(cleanPhone)) ||
-            (await checkManagerDeactivatedByIdentifier(email));
-          if (isDeactivatedExisting) {
+      // 1. Supabase Auth signup
+      let { data: authResult, error: authError } = await performAuthSignup();
+
+      // Recover seamlessly if NO row exists in circle_managers (deleted manager) yet an orphaned auth.users entry remains
+      if (authError && authError.message.toLowerCase().includes('already registered')) {
+        const postErrorCheck = await checkEligibility(cleanPhone);
+        if (postErrorCheck.existsInManagers) {
+          if (postErrorCheck.isDeactivated) {
             setAuthNotice(DEACTIVATED_MANAGER_MESSAGE);
             return {
               success: false,
@@ -4118,12 +4176,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           return {
             success: false,
-            message: 'An account with this mobile number or email is already registered. Please sign in.'
+            message: 'An account with this mobile number or email is already registered. Please sign in.',
+          };
+        }
+
+        let orphanCleaned = false;
+        try {
+          const { data: cleanupRpc, error: cleanupRpcErr } = await supabase.rpc(
+            'cleanup_orphaned_manager_auth_user',
+            { phone_or_email_input: cleanPhone }
+          );
+          if (!cleanupRpcErr && cleanupRpc?.removed) {
+            orphanCleaned = true;
+          } else if (cleanupRpc?.reason === 'manager_row_exists') {
+            return {
+              success: false,
+              message: 'An account with this mobile number or email is already registered. Please sign in.',
+            };
+          }
+        } catch {
+          // Fall back to Vercel API route using SUPABASE_SERVICE_ROLE_KEY
+        }
+
+        if (!orphanCleaned && typeof window !== 'undefined') {
+          try {
+            const apiRes = await fetch('/api/cleanup-orphaned-auth', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'cleanup_single', identifier: cleanPhone }),
+            });
+            const apiJson = await apiRes.json().catch(() => ({}));
+            if (apiRes.status === 409) {
+              const deactivatedMsg = apiJson?.reason === 'deactivated';
+              if (deactivatedMsg) setAuthNotice(DEACTIVATED_MANAGER_MESSAGE);
+              return {
+                success: false,
+                message: deactivatedMsg
+                  ? DEACTIVATED_MANAGER_MESSAGE
+                  : 'An account with this mobile number or email is already registered. Please sign in.',
+              };
+            }
+            if (apiRes.ok && apiJson?.removed) {
+              orphanCleaned = true;
+            }
+          } catch {
+            // Network/local dev fallback handled below
+          }
+        }
+
+        if (orphanCleaned) {
+          const retryRes = await performAuthSignup();
+          authResult = retryRes.data;
+          authError = retryRes.error;
+        }
+      }
+
+      if (authError) {
+        if (authError.message.toLowerCase().includes('already registered')) {
+          return {
+            success: false,
+            message: 'A deleted account auth record still exists for this number. Please run the orphaned auth cleanup SQL migration (or configure SUPABASE_SERVICE_ROLE_KEY) and try again.',
           };
         }
         return {
           success: false,
-          message: authError.message
+          message: authError.message,
         };
       }
 
