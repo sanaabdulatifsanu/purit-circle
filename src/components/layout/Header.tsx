@@ -29,7 +29,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
       switch (managerSubView) {
         case 'overview': return `Welcome back, ${currentManager?.name || 'Partner'}`;
         case 'restaurants': return 'My Restaurants';
-        case 'claim': return 'Claim Rewards';
+        case 'claim': return 'Withdraw';
         case 'referrals': return 'My Referrals';
         case 'sales': return 'Sales Performance';
         case 'earnings': return 'My Earnings';

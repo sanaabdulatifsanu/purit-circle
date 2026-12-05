@@ -31,7 +31,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const managerMenuItems: { id: ManagerSubView; label: string }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'restaurants', label: 'My Restaurants' },
-    { id: 'claim', label: 'Claim Rewards' },
+    { id: 'claim', label: 'Withdraw' },
     { id: 'referrals', label: 'My Referrals' },
     { id: 'profile', label: 'Profile' },
   ];

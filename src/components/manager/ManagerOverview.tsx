@@ -6,7 +6,7 @@ import {
   CheckCircle2, 
   Sparkles, 
   PlusCircle, 
-  Gift, 
+  Wallet, 
   User
 } from 'lucide-react';
 import { RestaurantReferral, Manager } from '../../types';
@@ -302,10 +302,10 @@ export const ManagerOverview: React.FC = () => {
 
         <button 
           onClick={() => setManagerSubView('claim')}
-          className="btn-accent text-xs flex items-center justify-center gap-1.5 py-2.5 px-3 sm:px-4 shadow-xs w-full sm:w-auto"
+          className="btn-accent text-xs flex items-center justify-center gap-1.5 py-2.5 px-3 sm:px-4 shadow-xs w-full sm:w-auto cursor-pointer"
         >
-          <Gift className="w-4 h-4 text-[#123C32] shrink-0" />
-          <span>Claim Rewards</span>
+          <Wallet className="w-4 h-4 text-[#123C32] shrink-0" />
+          <span>Withdraw</span>
         </button>
 
       </div>

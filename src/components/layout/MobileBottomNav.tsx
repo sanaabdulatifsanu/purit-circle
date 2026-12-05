@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Store,
   Gift,
+  Wallet,
   Users,
   User,
   Bell,
@@ -39,7 +40,7 @@ export const MobileBottomNav: React.FC = () => {
     [
       { id: 'overview' as ManagerSubView, label: 'Overview', icon: LayoutDashboard },
       { id: 'restaurants' as ManagerSubView, label: 'Restaurants', icon: Store },
-      { id: 'claim' as ManagerSubView, label: 'Claim', icon: Gift },
+      { id: 'claim' as ManagerSubView, label: 'Withdraw', icon: Wallet },
       { id: 'referrals' as ManagerSubView, label: 'Referrals', icon: Users },
       { id: 'profile' as ManagerSubView, label: 'Profile', icon: User },
     ] as const

@@ -69,14 +69,14 @@ export const ClaimRewards: React.FC = () => {
             </div>
 
             <div>
-              <h3 className="text-lg font-bold text-white">Withdrawal</h3>
+              <h3 className="text-lg font-bold text-white">Withdraw Rewards</h3>
               <p className="text-xs mt-1 text-[#F7F5EF]/80">
                 Withdraw your available reward balance directly with team support
               </p>
             </div>
 
             <div className="mt-5 pt-3.5 border-t border-white/15 flex items-center justify-between text-xs font-bold">
-              <span className="text-[#D5AE62]">Proceed to Withdrawal</span>
+              <span className="text-[#D5AE62]">Withdraw</span>
               <ArrowRight className="w-4 h-4 text-[#D5AE62]" />
             </div>
           </button>
