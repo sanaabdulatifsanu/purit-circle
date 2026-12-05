@@ -233,19 +233,6 @@ export const MyRestaurants: React.FC = () => {
     return Object.values(summaryMap).sort((a, b) => b.totalUnits - a.totalUnits);
   }, [selectedRestaurant, restaurantSales, fallbackCommissionRate]);
 
-  // Specific unit counts for the 3 key requested products
-  const handWashUnits = productSummary
-    .filter(p => p.productName.toLowerCase().includes('hand wash') && !p.productName.toLowerCase().includes('foam'))
-    .reduce((sum, p) => sum + p.totalUnits, 0);
-
-  const foamWashUnits = productSummary
-    .filter(p => p.productName.toLowerCase().includes('foam'))
-    .reduce((sum, p) => sum + p.totalUnits, 0);
-
-  const hrtRollUnits = productSummary
-    .filter(p => p.productName.toLowerCase().includes('hrt') || p.productName.toLowerCase().includes('ht roll'))
-    .reduce((sum, p) => sum + p.totalUnits, 0);
-
   return (
     <div className="space-y-6">
 
@@ -575,68 +562,6 @@ export const MyRestaurants: React.FC = () => {
                     </div>
                   </div>
                 )}
-              </div>
-
-              {/* Core 3 Product Highlights: Hand Wash, Foam Wash, HRT Roll in Same Horizontal Line */}
-              <div className="grid grid-cols-3 gap-2 sm:gap-3">
-
-                {/* 1. Hand Wash */}
-                <div className="purity-card p-2 sm:p-3.5 bg-gradient-to-br from-[#FFFFFF] to-[#F7F5EF] border-2 border-[#1B6B50]/30 hover:border-[#1B6B50] transition-all shadow-xs flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between text-[#78847D] mb-1">
-                      <span className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full bg-[#1B6B50]/10 text-[#1B6B50] truncate">
-                        🧴 Hand Wash
-                      </span>
-                      <span className="hidden sm:inline text-xs font-mono font-semibold text-[#78847D]">5L Cans</span>
-                    </div>
-                    <div className="text-lg sm:text-2xl lg:text-3xl font-black text-[#123C32] tracking-tight mt-1">
-                      {handWashUnits} <span className="text-[10px] sm:text-xs font-bold text-[#78847D]">Cans</span>
-                    </div>
-                  </div>
-                  <div className="mt-2 sm:mt-3 pt-1.5 sm:pt-2 border-t border-[#E2E9E3] flex flex-col sm:flex-row sm:items-center sm:justify-between text-[10px] sm:text-[11px]">
-                    <span className="text-[#78847D] text-[9px] sm:text-[11px]">Total Purchased</span>
-                    <span className="font-bold text-[#1B6B50]">₹{(handWashUnits * 600).toLocaleString('en-IN')}</span>
-                  </div>
-                </div>
-
-                {/* 2. Foam Wash */}
-                <div className="purity-card p-2 sm:p-3.5 bg-gradient-to-br from-[#FFFFFF] to-[#F7F5EF] border-2 border-[#D5AE62]/50 hover:border-[#D5AE62] transition-all shadow-xs flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between text-[#78847D] mb-1">
-                      <span className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full bg-[#D5AE62]/25 text-[#123C32] truncate">
-                        🧼 Foam Wash
-                      </span>
-                      <span className="hidden sm:inline text-xs font-mono font-semibold text-[#78847D]">5L Cans</span>
-                    </div>
-                    <div className="text-lg sm:text-2xl lg:text-3xl font-black text-[#123C32] tracking-tight mt-1">
-                      {foamWashUnits} <span className="text-[10px] sm:text-xs font-bold text-[#78847D]">Cans</span>
-                    </div>
-                  </div>
-                  <div className="mt-2 sm:mt-3 pt-1.5 sm:pt-2 border-t border-[#E2E9E3] flex flex-col sm:flex-row sm:items-center sm:justify-between text-[10px] sm:text-[11px]">
-                    <span className="text-[#78847D] text-[9px] sm:text-[11px]">Total Purchased</span>
-                    <span className="font-bold text-[#1B6B50]">₹{(foamWashUnits * 700).toLocaleString('en-IN')}</span>
-                  </div>
-                </div>
-
-                {/* 3. HRT Roll */}
-                <div className="purity-card p-2 sm:p-3.5 bg-gradient-to-br from-[#FFFFFF] to-[#F7F5EF] border-2 border-[#21865A]/40 hover:border-[#21865A] transition-all shadow-xs flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between text-[#78847D] mb-1">
-                      <span className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full bg-[#21865A]/15 text-[#21865A] truncate">
-                        🧻 HRT Roll
-                      </span>
-                      <span className="hidden sm:inline text-xs font-mono font-semibold text-[#78847D]">Kitchen Towels</span>
-                    </div>
-                    <div className="text-lg sm:text-2xl lg:text-3xl font-black text-[#123C32] tracking-tight mt-1">
-                      {hrtRollUnits} <span className="text-[10px] sm:text-xs font-bold text-[#78847D]">Rolls</span>
-                    </div>
-                  </div>
-                  <div className="mt-2 sm:mt-3 pt-1.5 sm:pt-2 border-t border-[#E2E9E3] flex flex-col sm:flex-row sm:items-center sm:justify-between text-[10px] sm:text-[11px]">
-                    <span className="text-[#78847D] text-[9px] sm:text-[11px]">Total Purchased</span>
-                    <span className="font-bold text-[#1B6B50]">₹{(hrtRollUnits * 240).toLocaleString('en-IN')}</span>
-                  </div>
-                </div>
-
               </div>
 
               {/* Product Purchase Breakdown */}

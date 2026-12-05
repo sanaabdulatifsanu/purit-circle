@@ -4,12 +4,6 @@ import {
   Copy, 
   Check, 
   Sparkles, 
-  Share2, 
-  UserPlus,
-  Store,
-  ArrowRight, 
-  ArrowDown,
-  Gift, 
   CheckCircle2,
   Clock
 } from 'lucide-react';
@@ -41,69 +35,6 @@ export const MyReferrals: React.FC = () => {
       isCredited: status.isCredited,
       earnedBonusText: status.isCredited ? formattedBonus : '₹0',
     };
-  };
-
-  const referralSteps = [
-    {
-      step: 1,
-      title: 'Share Code',
-      subtitle: 'Send your code to a new manager',
-      icon: Share2,
-      isRewardStep: false,
-    },
-    {
-      step: 2,
-      title: 'Sign Up',
-      subtitle: 'They join using your code',
-      icon: UserPlus,
-      isRewardStep: false,
-    },
-    {
-      step: 3,
-      title: 'Add & Sell',
-      subtitle: 'Onboard a restaurant & make first sale',
-      icon: Store,
-      isRewardStep: false,
-    },
-    {
-      step: 4,
-      title: `Earn ${formattedBonus}`,
-      subtitle: 'Bonus credited after first sale',
-      icon: Gift,
-      isRewardStep: true,
-    },
-  ];
-
-  const renderFlowStep = (item: typeof referralSteps[number]) => {
-    const Icon = item.icon;
-    return (
-      <div className="flex flex-col items-center text-center min-w-0 px-1">
-        <div
-          className={`relative w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center border-2 shadow-xs transition-transform ${
-            item.isRewardStep
-              ? 'bg-[#113829] border-[#D5AE62] text-[#D5AE62]'
-              : 'bg-[#FAF7F2] border-[#113829] text-[#113829]'
-          }`}
-        >
-          <Icon className="w-6 h-6 sm:w-7 sm:h-7 stroke-[2]" />
-          <span
-            className={`absolute -top-1 -right-1 w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center border-2 border-white shadow-2xs ${
-              item.isRewardStep
-                ? 'bg-[#D5AE62] text-[#113829]'
-                : 'bg-[#113829] text-[#D5AE62]'
-            }`}
-          >
-            {item.step}
-          </span>
-        </div>
-        <div className="mt-2 text-xs font-bold text-[#123C32] leading-tight break-words">
-          {item.title}
-        </div>
-        <p className="mt-0.5 text-[11px] text-[#78847D] leading-snug break-words max-w-[140px]">
-          {item.subtitle}
-        </p>
-      </div>
-    );
   };
 
   return (
@@ -166,50 +97,6 @@ export const MyReferrals: React.FC = () => {
               {copied ? <Check className="w-4 h-4 text-[#123C32]" /> : <Copy className="w-4 h-4 text-[#123C32]" />}
               <span>{copied ? 'Code Copied!' : 'Copy Referral Code'}</span>
             </button>
-          </div>
-        </div>
-      </div>
-
-      {/* How Refer & Earn Works - Compact 2x2 Circular Flow Diagram */}
-      <div className="purity-card p-4 sm:p-5 space-y-4 overflow-hidden">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-[#113829]/10 text-[#113829] flex items-center justify-center shrink-0">
-            <Gift className="w-4 h-4 text-[#1B6B50]" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold text-[#123C32]">How Refer &amp; Earn Works</h3>
-            <p className="text-[11px] text-[#78847D] break-words">
-              Follow these 4 simple steps to unlock {formattedBonus} per referred manager
-            </p>
-          </div>
-        </div>
-
-        <div className="max-w-lg mx-auto w-full space-y-3 pt-1">
-          {/* Row 1: Step 1 -> Step 2 */}
-          <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2 sm:gap-4">
-            {renderFlowStep(referralSteps[0])}
-            <div className="h-14 sm:h-16 flex items-center justify-center shrink-0" aria-hidden="true">
-              <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 text-[#D5AE62]" />
-            </div>
-            {renderFlowStep(referralSteps[1])}
-          </div>
-
-          {/* Subtle downward flow connector between Row 1 and Row 2 */}
-          <div className="flex items-center justify-center gap-2 py-0.5" aria-hidden="true">
-            <div className="h-px flex-1 bg-gradient-to-r from-transparent via-[#E2E9E3] to-[#D5AE62]/40" />
-            <div className="w-6 h-6 rounded-full bg-[#FAF7F2] border border-[#E2E9E3] flex items-center justify-center">
-              <ArrowDown className="w-3.5 h-3.5 text-[#D5AE62]" />
-            </div>
-            <div className="h-px flex-1 bg-gradient-to-l from-transparent via-[#E2E9E3] to-[#D5AE62]/40" />
-          </div>
-
-          {/* Row 2: Step 3 -> Step 4 */}
-          <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2 sm:gap-4">
-            {renderFlowStep(referralSteps[2])}
-            <div className="h-14 sm:h-16 flex items-center justify-center shrink-0" aria-hidden="true">
-              <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 text-[#D5AE62]" />
-            </div>
-            {renderFlowStep(referralSteps[3])}
           </div>
         </div>
       </div>
