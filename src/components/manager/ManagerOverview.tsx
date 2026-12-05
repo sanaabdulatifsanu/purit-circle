@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useApp, getDownlineReferralBonusStatus } from '../../context/AppContext';
+import React, { useMemo, useState } from 'react';
+import { useApp, getDownlineReferralBonusStatus, computeDeduplicatedReferralBonus } from '../../context/AppContext';
 import { 
   Store, 
   Clock, 
@@ -14,8 +14,10 @@ import { RestaurantReferral, Manager } from '../../types';
 export const ManagerOverview: React.FC = () => {
   const { 
     currentManager, 
+    isRewardsReady,
     restaurants, 
     salesTransactions,
+    walletTransactions,
     allManagers,
     rewardClaims,
     directReferralBonus,
@@ -36,7 +38,66 @@ export const ManagerOverview: React.FC = () => {
 
 
   const activeCount = userRestaurants.filter(r => r.status === 'active').length;
-  const totalRewardsEarned = currentManager.walletBalance;
+  const fallbackRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
+
+  // Deterministic memoized selector: sums outlet sales commissions + deduplicated direct referral bonuses minus claims
+  const totalRewardsEarned = useMemo(() => {
+    if (!currentManager?.id || !isRewardsReady) return 0;
+
+    const approvedRests = restaurants.filter(
+      r => r.managerId === currentManager.id && (r.status === 'active' || r.status === 'approved')
+    );
+
+    const seenTxIds = new Set<string>();
+    let grossSalesCommission = 0;
+    salesTransactions.forEach(tx => {
+      if (seenTxIds.has(tx.id)) return;
+      const belongsToManager =
+        tx.managerId === currentManager.id ||
+        approvedRests.some(
+          r =>
+            r.id === tx.restaurantId ||
+            (r.customerId && r.customerId === tx.restaurantId) ||
+            (r.mappedPurityId && r.mappedPurityId === tx.restaurantId)
+        );
+      if (belongsToManager) {
+        seenTxIds.add(tx.id);
+        const rawReward = Number(tx.rewardAmount);
+        grossSalesCommission += Number.isFinite(rawReward)
+          ? rawReward
+          : Math.round((Number(tx.amount) || 0) * (fallbackRate / 100));
+      }
+    });
+
+    const dedupedReferralBonus = computeDeduplicatedReferralBonus(
+      currentManager,
+      allManagers,
+      restaurants,
+      salesTransactions,
+      walletTransactions,
+      directReferralBonus || 2000
+    );
+
+    const redeemedAmount = rewardClaims
+      .filter(
+        c =>
+          c.managerId === currentManager.id &&
+          (c.status === 'completed' || c.status === 'approved' || c.status === 'pending')
+      )
+      .reduce((sum, c) => sum + (Number(c.requiredAmount) || 0), 0);
+
+    return Math.max(0, Math.round(grossSalesCommission) + dedupedReferralBonus - redeemedAmount);
+  }, [
+    currentManager,
+    isRewardsReady,
+    restaurants,
+    salesTransactions,
+    walletTransactions,
+    allManagers,
+    rewardClaims,
+    directReferralBonus,
+    fallbackRate,
+  ]);
   const myPendingClaims = rewardClaims.filter(
     c => c.managerId === currentManager.id && c.status === 'pending'
   );
@@ -46,7 +107,6 @@ export const ManagerOverview: React.FC = () => {
   );
 
   // Map unified table items directly from Supabase-backed state
-  const fallbackRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
   const restaurantItems = userRestaurants.map(r => {
     const liveSalesVal = r.totalSales > 0 ? r.totalSales : r.monthlySales;
     const rewardVal =
@@ -149,7 +209,11 @@ export const ManagerOverview: React.FC = () => {
                 Total Rewards Earned
               </span>
               <div className="text-2xl sm:text-3xl font-black text-white tracking-tight tabular-nums mt-1">
-                ₹{totalRewardsEarned.toLocaleString('en-IN')}
+                {isRewardsReady ? (
+                  `₹${totalRewardsEarned.toLocaleString('en-IN')}`
+                ) : (
+                  <span className="inline-block h-8 w-28 rounded-lg bg-white/15 animate-pulse align-middle" />
+                )}
               </div>
             </div>
           </div>

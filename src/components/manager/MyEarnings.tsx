@@ -1,5 +1,5 @@
-import React from 'react';
-import { useApp } from '../../context/AppContext';
+import React, { useMemo } from 'react';
+import { useApp, getDeduplicatedReferralBonusEntries } from '../../context/AppContext';
 import { 
   Coins, 
   Sparkles, 
@@ -16,6 +16,7 @@ export const MyEarnings: React.FC = () => {
     currentManager,
     allManagers,
     restaurants,
+    salesTransactions,
     walletTransactions,
     directReferralBonus,
     defaultCommissionRate,
@@ -23,22 +24,37 @@ export const MyEarnings: React.FC = () => {
   } = useApp();
   const customRulesCount = productCommissions.filter(p => p.isConfigured && p.isActive !== false).length;
 
-  // Split earnings by source directly from real database transactions
+  // Split earnings by source with deduplicated direct referral bonuses
   const salesRewardTotal = walletTransactions
     .filter(tx => tx.category === 'SALES_REWARD')
     .reduce((acc, curr) => acc + curr.amount, 0);
 
-  const referralBonusTotal = walletTransactions
-    .filter(tx => tx.category === 'DIRECT_REFERRAL_BONUS')
-    .reduce((acc, curr) => acc + curr.amount, 0);
+  const dedupedBonusEntries = useMemo(
+    () =>
+      getDeduplicatedReferralBonusEntries(
+        currentManager,
+        allManagers,
+        restaurants,
+        salesTransactions,
+        walletTransactions,
+        directReferralBonus || 2000
+      ),
+    [currentManager, allManagers, restaurants, salesTransactions, walletTransactions, directReferralBonus]
+  );
+
+  const referralBonusTotal = useMemo(() => {
+    let sum = 0;
+    dedupedBonusEntries.forEach(amt => {
+      sum += amt;
+    });
+    return sum;
+  }, [dedupedBonusEntries]);
 
   const approvedOutletsCount = restaurants.filter(r => r.managerId === currentManager.id && r.status === 'active').length;
   const referredManagers = allManagers.filter(
     m => m.referredByCode?.toUpperCase() === currentManager.referralCode?.toUpperCase()
   );
-  const directBonusesCredited = walletTransactions.filter(
-    tx => tx.category === 'DIRECT_REFERRAL_BONUS'
-  ).length;
+  const directBonusesCredited = dedupedBonusEntries.size;
   const pendingQualifyingCount = Math.max(0, referredManagers.length - directBonusesCredited);
 
   return (

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
 import { 
   Role, 
   ManagerSubView, 
@@ -24,6 +24,7 @@ import { supabase } from '../supabaseClient';
 interface AppContextType {
   isAuthenticated: boolean;
   isAuthLoading: boolean;
+  isRewardsReady: boolean;
   role: Role;
   setRole: (role: Role) => void;
   loginAsManager: (mobile?: string, password?: string) => Promise<{ success: boolean; message: string }>;
@@ -266,6 +267,90 @@ export const getDownlineReferralBonusStatus = (
   };
 };
 
+// Deduplicate direct referral bonuses by referred manager ID (or unique transaction reference)
+export const getDeduplicatedReferralBonusEntries = (
+  referrer: Manager,
+  managersList: Manager[],
+  restaurantsList: RestaurantReferral[],
+  salesTransactionsList: SalesTransaction[],
+  walletTransactionsList: WalletTransaction[],
+  perReferralBonus: number
+): Map<string, number> => {
+  const bonusBySourceKey = new Map<string, number>();
+  const cleanRefCode = referrer.referralCode?.trim().toUpperCase();
+
+  // 1. Qualified downline managers (deduplicated strictly by downline manager.id)
+  if (cleanRefCode && perReferralBonus > 0) {
+    managersList.forEach(m => {
+      if (!m?.id || m.id === referrer.id) return;
+      if (m.referredByCode?.trim().toUpperCase() !== cleanRefCode) return;
+      if (getDownlineReferralBonusStatus(m, restaurantsList, salesTransactionsList).isCredited) {
+        bonusBySourceKey.set(`mgr:${m.id}`, perReferralBonus);
+      }
+    });
+  }
+
+  // 2. Wallet ledger DIRECT_REFERRAL_BONUS rows mapped to the same canonical downline manager key
+  walletTransactionsList.forEach(tx => {
+    if (tx.category !== 'DIRECT_REFERRAL_BONUS') return;
+    const amount = Number(tx.amount) || 0;
+    if (amount <= 0) return;
+
+    const refId = String(tx.referenceId || '').trim();
+    const descLower = (tx.description || '').toLowerCase();
+
+    const matchedDownline = managersList.find(m => {
+      if (!m?.id || m.id === referrer.id) return false;
+      if (refId && m.id === refId) return true;
+      if (
+        refId &&
+        restaurantsList.some(
+          r =>
+            r.managerId === m.id &&
+            (r.id === refId || r.customerId === refId || r.mappedPurityId === refId)
+        )
+      ) {
+        return true;
+      }
+      if (m.referralCode && descLower.includes(m.referralCode.toLowerCase())) return true;
+      if (m.name && m.name.trim().length >= 3 && descLower.includes(m.name.trim().toLowerCase())) {
+        return true;
+      }
+      return false;
+    });
+
+    const key = matchedDownline ? `mgr:${matchedDownline.id}` : `ref:${refId || tx.id}`;
+    if (!bonusBySourceKey.has(key)) {
+      bonusBySourceKey.set(key, amount);
+    }
+  });
+
+  return bonusBySourceKey;
+};
+
+export const computeDeduplicatedReferralBonus = (
+  referrer: Manager,
+  managersList: Manager[],
+  restaurantsList: RestaurantReferral[],
+  salesTransactionsList: SalesTransaction[],
+  walletTransactionsList: WalletTransaction[],
+  perReferralBonus: number
+): number => {
+  const entries = getDeduplicatedReferralBonusEntries(
+    referrer,
+    managersList,
+    restaurantsList,
+    salesTransactionsList,
+    walletTransactionsList,
+    perReferralBonus
+  );
+  let total = 0;
+  entries.forEach(val => {
+    total += val;
+  });
+  return total;
+};
+
 // Normalize phone numbers consistently (+91 / 0 / spaces -> 10-digit Indian mobile when applicable)
 export const normalizePhoneNumber = (identifier: string): string => {
   const digits = identifier.trim().replace(/\D/g, '');
@@ -405,6 +490,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     return initialAdminActive;
   });
+  const [isRewardsReady, setIsRewardsReady] = useState<boolean>(() => {
+    return initialAdminActive;
+  });
   const [role, setRole] = useState<Role>(() => {
     if (initialAdminActive) return 'admin';
     return 'manager';
@@ -478,6 +566,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const defaultCommissionRateRef = useRef<number>(defaultCommissionRate);
   const salesTransactionsRef = useRef<SalesTransaction[]>(salesTransactions);
   const referralBonusSyncInFlightRef = useRef<Set<string>>(new Set());
+  const inFlightProfileLoadRef = useRef<Map<string, Promise<void>>>(new Map());
 
   useEffect(() => {
     productCommissionsRef.current = productCommissions;
@@ -1977,55 +2066,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : m;
         }
         const stats = computeManagerLiveStats(m, restaurantsList, transactionsList, rewardClaims);
-        const computedRefBonus = computeEarnedReferralBonusFromDownlines(
+        const computedRefBonus = computeDeduplicatedReferralBonus(
           m,
           lookupList,
           restaurantsList,
-          perReferralBonus,
-          transactionsList
+          transactionsList,
+          m.id === currentManager.id ? walletTransactions : [],
+          perReferralBonus
         );
         return {
           ...stats,
-          referralBonusEarned: Math.max(Number(m.referralBonusEarned) || 0, computedRefBonus),
+          referralBonusEarned: computedRefBonus,
         };
       });
-    });
-
-    const txBonusTotal = walletTransactions
-      .filter(tx => tx.category === 'DIRECT_REFERRAL_BONUS')
-      .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
-
-    setCurrentManager(prev => {
-      if (!prev?.id) return prev;
-      if (scopedManagerId && prev.id !== scopedManagerId) return prev;
-      const stats = computeManagerLiveStats(prev, restaurantsList, transactionsList, rewardClaims);
-      const firstSaleBonusTotal = computeEarnedReferralBonusFromDownlines(
-        prev,
-        combinedMgrSource,
-        restaurantsList,
-        perReferralBonus,
-        transactionsList
-      );
-      const bonusEarned = Math.max(
-        Number(prev.referralBonusEarned) || 0,
-        txBonusTotal,
-        firstSaleBonusTotal
-      );
-      const redeemedTotal = rewardClaims
-        .filter(
-          c =>
-            c.managerId === prev.id &&
-            (c.status === 'completed' || c.status === 'approved' || c.status === 'pending')
-        )
-        .reduce((sum, c) => sum + (Number(c.requiredAmount) || 0), 0);
-      const combinedRewards = stats.totalRewardsEarned + bonusEarned;
-
-      return {
-        ...stats,
-        referralBonusEarned: bonusEarned,
-        totalRewardsEarned: combinedRewards,
-        walletBalance: Math.max(0, combinedRewards - redeemedTotal),
-      };
     });
   };
 
@@ -2247,29 +2300,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const others = prev.filter(p => !mapped.some(m => m.id === p.id));
           return [...mapped, ...others];
         });
-
-        setCurrentManager(prev => {
-          if (!prev?.id || prev.referralCode?.trim().toUpperCase() !== referralCode.trim().toUpperCase()) {
-            return prev;
-          }
-          const firstSaleBonusTotal = computeEarnedReferralBonusFromDownlines(
-            prev,
-            mapped,
-            restaurants,
-            directReferralBonus || 2000,
-            salesTransactionsRef.current
-          );
-          if (firstSaleBonusTotal <= (Number(prev.referralBonusEarned) || 0)) {
-            return prev;
-          }
-          const delta = firstSaleBonusTotal - (Number(prev.referralBonusEarned) || 0);
-          return {
-            ...prev,
-            referralBonusEarned: firstSaleBonusTotal,
-            walletBalance: prev.walletBalance + delta,
-            totalRewardsEarned: prev.totalRewardsEarned + delta,
-          };
-        });
       }
     } catch (err) {
       console.error('Exception fetching referred managers:', err);
@@ -2305,181 +2335,182 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }));
 
         setWalletTransactions(mapped);
-
-        const txBonusTotal = mapped
-          .filter(tx => tx.category === 'DIRECT_REFERRAL_BONUS')
-          .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
-
-        if (txBonusTotal > 0) {
-          setCurrentManager(prev => {
-            if (prev.id !== managerId) return prev;
-            const prevBonus = Number(prev.referralBonusEarned) || 0;
-            if (txBonusTotal <= prevBonus) return prev;
-            const delta = txBonusTotal - prevBonus;
-            return {
-              ...prev,
-              referralBonusEarned: txBonusTotal,
-              walletBalance: prev.walletBalance + delta,
-              totalRewardsEarned: prev.totalRewardsEarned + delta,
-            };
-          });
-        }
       }
     } catch (err) {
       console.error('Exception fetching wallet transactions:', err);
     }
   };
 
-  // Load complete manager profile and related data
+  // Load complete manager profile and related data (deduplicated for concurrent callers)
   const loadManagerProfile = async (userId: string, authUser?: any) => {
-    try {
-      const isAdminLocal =
-        typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true';
-      const isAdminUser =
-        authUser?.email === 'admin_sys_circle@puritcircle.com' ||
-        authUser?.user_metadata?.name === 'Admin System';
+    const existing = inFlightProfileLoadRef.current.get(userId);
+    if (existing) {
+      await existing;
+      return;
+    }
 
-      // Never treat Admin System account as a manager, and never auto-open Admin unless authenticated as Admin
-      if (isAdminUser || isAdminLocal) {
-        if (isAdminLocal) {
-          setRole('admin');
-          setIsAuthenticated(true);
-        }
-        return;
-      }
+    const loadPromise = (async () => {
+      try {
+        const isAdminLocal =
+          typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true';
+        const isAdminUser =
+          authUser?.email === 'admin_sys_circle@puritcircle.com' ||
+          authUser?.user_metadata?.name === 'Admin System';
 
-      const { data: profile, error } = await supabase
-        .from('circle_managers')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (error) {
-        console.error('Error fetching manager profile:', error);
-      }
-
-      if (profile?.name === 'Admin System' || profile?.phone === 'admin_sys_circle') {
-        if (isAdminLocal) {
-          setRole('admin');
-          setIsAuthenticated(true);
-        }
-        return;
-      }
-
-      let manager: Manager;
-      const rawRefCode = (profile?.referred_by || authUser?.user_metadata?.referred_by || '').trim();
-      let uplineLookupManagers = allManagers;
-      let uplineResolvedName: string | null = profile?.referred_by_name || null;
-
-      if (rawRefCode && !isInitialSystemReferralCode(rawRefCode)) {
-        const alreadyInList = allManagers.find(
-          m => m.referralCode?.trim().toUpperCase() === rawRefCode.toUpperCase()
-        );
-        if (!alreadyInList) {
-          try {
-            const { data: uplineRow } = await supabase
-              .from('circle_managers')
-              .select('*')
-              .ilike('referral_code', rawRefCode)
-              .maybeSingle();
-            const fetchedUplineName = (uplineRow?.full_name || uplineRow?.name || '').trim();
-            if (fetchedUplineName) {
-              uplineResolvedName = fetchedUplineName;
-              uplineLookupManagers = [
-                ...allManagers,
-                {
-                  ...EMPTY_MANAGER,
-                  id: uplineRow.id || `upline_${rawRefCode}`,
-                  name: fetchedUplineName,
-                  referralCode: uplineRow.referral_code || rawRefCode.toUpperCase(),
-                },
-              ];
-            }
-          } catch {
-            // Fall back to existing state if upline query is unavailable
+        // Never treat Admin System account as a manager, and never auto-open Admin unless authenticated as Admin
+        if (isAdminUser || isAdminLocal) {
+          if (isAdminLocal) {
+            setRole('admin');
+            setIsAuthenticated(true);
+            setIsRewardsReady(true);
           }
+          return;
         }
-      }
 
-      if (profile) {
-        const refBonus = Number(profile.referral_bonus) || 0;
-        const resolvedRef = profile.referred_by
-          ? resolveReferrerInfo(profile.referred_by, uplineLookupManagers, uplineResolvedName)
-          : null;
-        manager = {
-          id: profile.id,
-          name: profile.full_name || profile.name || 'Manager',
-          mobile: profile.phone || '',
-          referralCode: profile.referral_code,
-          referredByCode: resolvedRef ? (isInitialSystemReferralCode(profile.referred_by) ? INITIAL_SYSTEM_REFERRER_CODE : resolvedRef.code) : undefined,
-          referredByName: resolvedRef?.name,
-          registeredDate: profile.created_at ? profile.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
-          status: 'active',
-          referredRestaurantsCount: 0,
-          totalSalesGenerated: 0,
-          walletBalance: Number(profile.wallet_balance) || 0,
-          totalRewardsEarned: Number(profile.wallet_balance) || 0,
-          firstOrderBonusClaimed: profile.first_order_bonus_claimed ?? false,
-          referralBonusEarned: refBonus,
-        };
-      } else {
-        // Fallback: If circle_managers row doesn't exist yet, insert profile now with metadata
-        const autoCode = await generateUniqueReferralCode();
-        const metaName = authUser?.user_metadata?.name || 'Manager';
-        const metaPhone = authUser?.user_metadata?.phone || '';
-        const metaReferredBy = authUser?.user_metadata?.referred_by || null;
-        const resolvedRef = metaReferredBy
-          ? resolveReferrerInfo(metaReferredBy, uplineLookupManagers, uplineResolvedName)
-          : null;
+        setIsRewardsReady(false);
 
-        const { data: newRow } = await supabase
+        const { data: profile, error } = await supabase
           .from('circle_managers')
-          .insert({
-            id: userId,
-            name: metaName,
-            phone: metaPhone,
-            referral_code: autoCode,
-            referred_by: metaReferredBy,
-            wallet_balance: 0,
-            first_order_bonus_claimed: false,
-          })
-          .select()
+          .select('*')
+          .eq('id', userId)
           .maybeSingle();
 
-        const finalReferredBy = newRow?.referred_by || metaReferredBy || undefined;
-        manager = {
-          id: userId,
-          name: newRow?.full_name || newRow?.name || metaName,
-          mobile: newRow?.phone || metaPhone,
-          referralCode: newRow?.referral_code || autoCode,
-          referredByCode: finalReferredBy,
-          referredByName: finalReferredBy
-            ? resolveReferrerInfo(finalReferredBy, uplineLookupManagers, uplineResolvedName).name
-            : resolvedRef?.name,
-          registeredDate: new Date().toISOString().split('T')[0],
-          status: 'active',
-          referredRestaurantsCount: 0,
-          totalSalesGenerated: 0,
-          walletBalance: 0,
-          totalRewardsEarned: 0,
-          firstOrderBonusClaimed: false,
-        };
+        if (error) {
+          console.error('Error fetching manager profile:', error);
+        }
+
+        if (profile?.name === 'Admin System' || profile?.phone === 'admin_sys_circle') {
+          if (isAdminLocal) {
+            setRole('admin');
+            setIsAuthenticated(true);
+            setIsRewardsReady(true);
+          }
+          return;
+        }
+
+        let manager: Manager;
+        const rawRefCode = (profile?.referred_by || authUser?.user_metadata?.referred_by || '').trim();
+        let uplineLookupManagers = allManagers;
+        let uplineResolvedName: string | null = profile?.referred_by_name || null;
+
+        if (rawRefCode && !isInitialSystemReferralCode(rawRefCode)) {
+          const alreadyInList = allManagers.find(
+            m => m.referralCode?.trim().toUpperCase() === rawRefCode.toUpperCase()
+          );
+          if (!alreadyInList) {
+            try {
+              const { data: uplineRow } = await supabase
+                .from('circle_managers')
+                .select('*')
+                .ilike('referral_code', rawRefCode)
+                .maybeSingle();
+              const fetchedUplineName = (uplineRow?.full_name || uplineRow?.name || '').trim();
+              if (fetchedUplineName) {
+                uplineResolvedName = fetchedUplineName;
+                uplineLookupManagers = [
+                  ...allManagers,
+                  {
+                    ...EMPTY_MANAGER,
+                    id: uplineRow.id || `upline_${rawRefCode}`,
+                    name: fetchedUplineName,
+                    referralCode: uplineRow.referral_code || rawRefCode.toUpperCase(),
+                  },
+                ];
+              }
+            } catch {
+              // Fall back to existing state if upline query is unavailable
+            }
+          }
+        }
+
+        if (profile) {
+          const resolvedRef = profile.referred_by
+            ? resolveReferrerInfo(profile.referred_by, uplineLookupManagers, uplineResolvedName)
+            : null;
+          manager = {
+            id: profile.id,
+            name: profile.full_name || profile.name || 'Manager',
+            mobile: profile.phone || '',
+            referralCode: profile.referral_code,
+            referredByCode: resolvedRef ? (isInitialSystemReferralCode(profile.referred_by) ? INITIAL_SYSTEM_REFERRER_CODE : resolvedRef.code) : undefined,
+            referredByName: resolvedRef?.name,
+            registeredDate: profile.created_at ? profile.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+            status: 'active',
+            referredRestaurantsCount: 0,
+            totalSalesGenerated: 0,
+            // Do not seed walletBalance / totalRewardsEarned from raw DB columns before live sales & deduplicated referral bonuses resolve
+            walletBalance: 0,
+            totalRewardsEarned: 0,
+            firstOrderBonusClaimed: profile.first_order_bonus_claimed ?? false,
+            referralBonusEarned: 0,
+          };
+        } else {
+          // Fallback: If circle_managers row doesn't exist yet, insert profile now with metadata
+          const autoCode = await generateUniqueReferralCode();
+          const metaName = authUser?.user_metadata?.name || 'Manager';
+          const metaPhone = authUser?.user_metadata?.phone || '';
+          const metaReferredBy = authUser?.user_metadata?.referred_by || null;
+          const resolvedRef = metaReferredBy
+            ? resolveReferrerInfo(metaReferredBy, uplineLookupManagers, uplineResolvedName)
+            : null;
+
+          const { data: newRow } = await supabase
+            .from('circle_managers')
+            .insert({
+              id: userId,
+              name: metaName,
+              phone: metaPhone,
+              referral_code: autoCode,
+              referred_by: metaReferredBy,
+              wallet_balance: 0,
+              first_order_bonus_claimed: false,
+            })
+            .select()
+            .maybeSingle();
+
+          const finalReferredBy = newRow?.referred_by || metaReferredBy || undefined;
+          manager = {
+            id: userId,
+            name: newRow?.full_name || newRow?.name || metaName,
+            mobile: newRow?.phone || metaPhone,
+            referralCode: newRow?.referral_code || autoCode,
+            referredByCode: finalReferredBy,
+            referredByName: finalReferredBy
+              ? resolveReferrerInfo(finalReferredBy, uplineLookupManagers, uplineResolvedName).name
+              : resolvedRef?.name,
+            registeredDate: new Date().toISOString().split('T')[0],
+            status: 'active',
+            referredRestaurantsCount: 0,
+            totalSalesGenerated: 0,
+            walletBalance: 0,
+            totalRewardsEarned: 0,
+            firstOrderBonusClaimed: false,
+            referralBonusEarned: 0,
+          };
+        }
+
+        setCurrentManager(manager);
+        setAllManagers(prev => [manager, ...prev.filter(m => m.id !== manager.id)]);
+
+        // Wait for all required reward, restaurant, referral, and ledger queries before exposing authenticated UI
+        await Promise.all([
+          fetchManagerRestaurants(manager.id, manager),
+          fetchReferredManagers(manager.referralCode),
+          fetchWalletTransactions(manager.id),
+        ]);
+
+        setIsRewardsReady(true);
+        setRole('manager');
+        setIsAuthenticated(true);
+      } catch (err) {
+        console.error('Failed to load manager profile:', err);
+      } finally {
+        inFlightProfileLoadRef.current.delete(userId);
       }
+    })();
 
-      setCurrentManager(manager);
-      setAllManagers(prev => [manager, ...prev.filter(m => m.id !== manager.id)]);
-      setIsAuthenticated(true);
-      setRole('manager');
-
-      // Fetch manager's onboarded restaurants, referrals, and transactions
-      await Promise.all([
-        fetchManagerRestaurants(manager.id, manager),
-        fetchReferredManagers(manager.referralCode),
-        fetchWalletTransactions(manager.id),
-      ]);
-    } catch (err) {
-      console.error('Failed to load manager profile:', err);
-    }
+    inFlightProfileLoadRef.current.set(userId, loadPromise);
+    await loadPromise;
   };
 
   // Refresh data explicitly on demand
@@ -2670,16 +2701,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         computeManagerLiveStats(mgr, restaurantsWithSales, transactions, rewardClaims)
       );
       mapped = baseMapped.map(mgr => {
-        const computedRefBonus = computeEarnedReferralBonusFromDownlines(
+        const computedRefBonus = computeDeduplicatedReferralBonus(
           mgr,
           baseMapped,
           restaurantsWithSales,
-          perReferralBonus,
-          transactions
+          transactions,
+          [],
+          perReferralBonus
         );
         return {
           ...mgr,
-          referralBonusEarned: Math.max(Number(mgr.referralBonusEarned) || 0, computedRefBonus),
+          referralBonusEarned: computedRefBonus,
         };
       });
 
@@ -2816,9 +2848,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
 
           await loadManagerProfile(session.user.id, session.user);
-          fetchAllCircleManagers().then((mgrs) => {
-            fetchAllRestaurants(mgrs);
-          });
         } else if (allowInitialAdmin) {
           setRole('admin');
           setIsAuthenticated(true);
@@ -2838,7 +2867,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsAuthLoading(false);
       });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') return;
       const isAdminLocal = localStorage.getItem('purit_admin_authenticated') === 'true';
       if (session?.user) {
         if (isAdminUser(session.user)) {
@@ -2857,6 +2887,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } else if (!isAdminLocal) {
         setIsAuthenticated(false);
+        setIsRewardsReady(false);
         setRole('manager');
       }
     });
@@ -2888,7 +2919,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               if (row) {
                 setCurrentManager(prev => ({
                   ...prev,
-                  walletBalance: Number(row.wallet_balance) || 0,
                   referralCode: row.referral_code || prev.referralCode,
                   name: row.name || prev.name,
                   mobile: row.phone || prev.mobile,
@@ -3588,15 +3618,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         setCurrentManager(newMgr);
         setAllManagers(prev => [newMgr, ...prev.filter(m => m.id !== newMgr.id)]);
-        setIsAuthenticated(true);
-        setRole('manager');
-        setManagerSubView('overview');
 
         await Promise.all([
           fetchManagerRestaurants(authUserId),
           fetchReferredManagers(newReferralCode),
           fetchWalletTransactions(authUserId),
         ]);
+
+        setIsRewardsReady(true);
+        setRole('manager');
+        setManagerSubView('overview');
+        setIsAuthenticated(true);
 
         return {
           success: true,
@@ -3743,6 +3775,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (code.trim() === adminPasscode) {
       localStorage.setItem('purit_admin_authenticated', 'true');
       setRole('admin');
+      setIsRewardsReady(true);
       setIsAuthenticated(true);
       setAdminSubView('overview');
       if (typeof window !== 'undefined') {
@@ -3784,6 +3817,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn('Supabase signOut error:', e);
     }
     setCurrentManager(EMPTY_MANAGER);
+    setAllManagers([]);
+    setRestaurants([]);
+    setSalesTransactions([]);
+    setWalletTransactions([]);
+    setIsRewardsReady(false);
     setIsAuthenticated(false);
     setRole('manager');
     setManagerSubView('overview');
@@ -4712,10 +4750,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return code === adminPasscode;
   };
 
+  const resolvedCurrentManager = useMemo<Manager>(() => {
+    if (!currentManager?.id) return currentManager;
+
+    const stats = computeManagerLiveStats(
+      currentManager,
+      restaurants,
+      salesTransactions,
+      rewardClaims
+    );
+
+    const perReferralBonus = directReferralBonus || 2000;
+    const dedupedBonus = computeDeduplicatedReferralBonus(
+      currentManager,
+      allManagers,
+      restaurants,
+      salesTransactions,
+      walletTransactions,
+      perReferralBonus
+    );
+
+    const redeemedTotal = rewardClaims
+      .filter(
+        c =>
+          c.managerId === currentManager.id &&
+          (c.status === 'completed' || c.status === 'approved' || c.status === 'pending')
+      )
+      .reduce((sum, c) => sum + (Number(c.requiredAmount) || 0), 0);
+
+    const combinedRewards = stats.totalRewardsEarned + dedupedBonus;
+
+    return {
+      ...stats,
+      referralBonusEarned: dedupedBonus,
+      totalRewardsEarned: combinedRewards,
+      walletBalance: Math.max(0, combinedRewards - redeemedTotal),
+    };
+  }, [
+    currentManager,
+    allManagers,
+    restaurants,
+    salesTransactions,
+    walletTransactions,
+    rewardClaims,
+    productCommissions,
+    defaultCommissionRate,
+    directReferralBonus,
+  ]);
+
   return (
     <AppContext.Provider value={{
       isAuthenticated,
       isAuthLoading,
+      isRewardsReady,
       role,
       setRole,
       loginAsManager,
@@ -4729,7 +4816,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAdminSubView,
       claimsViewMode,
       setClaimsViewMode,
-      currentManager,
+      currentManager: resolvedCurrentManager,
       allManagers,
       restaurants,
       salesTransactions,
