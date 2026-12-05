@@ -4,6 +4,7 @@ import {
   ManagerSubView, 
   AdminSubView, 
   Manager, 
+  ManagerStatus,
   RestaurantReferral, 
   RestaurantStatus,
   ProductSale,
@@ -480,7 +481,7 @@ export const isManagerRecordDeactivated = (row: any): boolean => {
   return false;
 };
 
-const mapManagerRecordStatus = (row: any): Manager['status'] => {
+const mapManagerRecordStatus = (row: any): ManagerStatus => {
   if (row?.is_active === false || row?.isActive === false) return 'deactivated';
   const rawStatus = String(row?.status || '').trim().toLowerCase();
   if (rawStatus === 'inactive') return 'inactive';
@@ -498,7 +499,7 @@ const mapManagerRecordStatus = (row: any): Manager['status'] => {
   return 'active';
 };
 
-const persistLocalManagerStatus = (managerId: string, status: Manager['status'], phone?: string) => {
+const persistLocalManagerStatus = (managerId: string, status: ManagerStatus, phone?: string) => {
   if (typeof window === 'undefined' || !managerId) return;
   try {
     if (status === 'active') {
@@ -5810,7 +5811,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const currentlyDeactivated = targetManager
       ? isManagerRecordDeactivated(targetManager)
       : false;
-    const nextStatus: Manager['status'] = currentlyDeactivated ? 'active' : 'deactivated';
+    const nextStatus: ManagerStatus = currentlyDeactivated ? 'active' : 'deactivated';
     const nextIsActive = nextStatus === 'active';
     const nowIso = new Date().toISOString();
 

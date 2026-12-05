@@ -27,6 +27,8 @@ export type AdminSubView =
   | 'payouts' 
   | 'reports';
 
+export type ManagerStatus = 'active' | 'inactive' | 'deactivated';
+
 export interface Manager {
   id: string;
   name: string;
@@ -36,7 +38,7 @@ export interface Manager {
   referredByCode?: string; // e.g. 1001
   referredByName?: string;
   registeredDate: string;
-  status: 'active' | 'inactive' | 'deactivated';
+  status: ManagerStatus;
   isActive?: boolean;
   deactivatedAt?: string | null;
   referredRestaurantsCount: number;
