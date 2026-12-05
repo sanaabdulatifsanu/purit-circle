@@ -112,9 +112,7 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
       localStorage.getItem(`purit_manager_password_${mgr.id}`) ||
       localStorage.getItem(`purit_manager_password_${mgr.mobile}`) ||
       localStorage.getItem(`purit_manager_password_${mgr.referralCode}`) ||
-      (mgr.name?.toLowerCase() === 'shaima' ? 'shaima' :
-       mgr.name?.toLowerCase() === 'shabna' ? 'shabna' :
-       mgr.name?.toLowerCase().includes('sana') ? 'sanu@2004' : '');
+      '';
 
     setPasswordModalManager({ ...mgr, password: resolvedPass });
     setShowCurrentPassword(true);

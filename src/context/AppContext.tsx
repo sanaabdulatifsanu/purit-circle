@@ -130,7 +130,7 @@ interface AppContextType {
   setRole: (role: Role) => void;
   loginAsManager: (mobile?: string, password?: string) => Promise<{ success: boolean; message: string }>;
   loginAsAdmin: (code: string) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string };
-  logout: () => Promise<void>;
+  logout: (options?: { clearAllPuritKeys?: boolean }) => Promise<void>;
   managerSubView: ManagerSubView;
   setManagerSubView: (view: ManagerSubView) => void;
   isAddRestaurantModalOpen: boolean;
@@ -2727,6 +2727,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const forceLogoutInFlightRef = useRef<boolean>(false);
+  const pendingSignupPhoneRef = useRef<string | null>(null);
 
   const checkManagerDeactivatedByIdentifier = async (identifier: string): Promise<boolean> => {
     const trimmed = (identifier || '').trim();
@@ -2802,7 +2803,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (forceLogoutInFlightRef.current) return;
     forceLogoutInFlightRef.current = true;
     try {
-      await logout();
+      await logout({ clearAllPuritKeys: true });
       setAuthNotice(notice);
     } finally {
       forceLogoutInFlightRef.current = false;
@@ -2856,19 +2857,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
 
-        // Enforce deactivated manager block on session restoration / login / refresh
+        // Enforce strict DB existence and active status on session restoration / login / refresh
         if (profile && isManagerRecordDeactivated(profile)) {
           await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
           return;
         }
         if (!profile) {
+          const authMetaPhone = normalizePhoneNumber(
+            String(authUser?.user_metadata?.phone || '')
+          );
+          const isActiveSignupRace =
+            Boolean(pendingSignupPhoneRef.current) &&
+            Boolean(authMetaPhone) &&
+            pendingSignupPhoneRef.current === authMetaPhone;
+          if (isActiveSignupRace) {
+            return;
+          }
+
           const isDeactivatedPreCheck = await checkManagerDeactivatedByIdentifier(
             authUser?.email || authUser?.user_metadata?.phone || userId
           );
-          if (isDeactivatedPreCheck) {
-            await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
-            return;
-          }
+          await forceDeactivatedLogout(
+            isDeactivatedPreCheck
+              ? DEACTIVATED_MANAGER_MESSAGE
+              : 'Your session is no longer valid because this manager account was removed or deactivated by Admin. Please contact support.'
+          );
+          return;
         }
 
         let manager: Manager;
@@ -2906,73 +2920,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
-        if (profile) {
-          const resolvedRef = profile.referred_by
-            ? resolveReferrerInfo(profile.referred_by, uplineLookupManagers, uplineResolvedName)
-            : null;
-          manager = {
-            id: profile.id,
-            name: profile.full_name || profile.name || 'Manager',
-            mobile: profile.phone || '',
-            referralCode: profile.referral_code,
-            referredByCode: resolvedRef ? (isInitialSystemReferralCode(profile.referred_by) ? INITIAL_SYSTEM_REFERRER_CODE : resolvedRef.code) : undefined,
-            referredByName: resolvedRef?.name,
-            registeredDate: profile.created_at ? profile.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
-            status: mapManagerRecordStatus(profile),
-            isActive: !isManagerRecordDeactivated(profile),
-            deactivatedAt: profile.deactivated_at || null,
-            referredRestaurantsCount: 0,
-            totalSalesGenerated: 0,
-            // Do not seed walletBalance / totalRewardsEarned from raw DB columns before live sales & deduplicated referral bonuses resolve
-            walletBalance: 0,
-            totalRewardsEarned: 0,
-            firstOrderBonusClaimed: profile.first_order_bonus_claimed ?? false,
-            referralBonusEarned: 0,
-          };
-        } else {
-          // Fallback: If circle_managers row doesn't exist yet, insert profile now with metadata
-          const autoCode = await generateUniqueReferralCode();
-          const metaName = authUser?.user_metadata?.name || 'Manager';
-          const metaPhone = authUser?.user_metadata?.phone || '';
-          const metaReferredBy = authUser?.user_metadata?.referred_by || null;
-          const resolvedRef = metaReferredBy
-            ? resolveReferrerInfo(metaReferredBy, uplineLookupManagers, uplineResolvedName)
-            : null;
-
-          const { data: newRow } = await supabase
-            .from('circle_managers')
-            .insert({
-              id: userId,
-              name: metaName,
-              phone: metaPhone,
-              referral_code: autoCode,
-              referred_by: metaReferredBy,
-              wallet_balance: 0,
-              first_order_bonus_claimed: false,
-            })
-            .select()
-            .maybeSingle();
-
-          const finalReferredBy = newRow?.referred_by || metaReferredBy || undefined;
-          manager = {
-            id: userId,
-            name: newRow?.full_name || newRow?.name || metaName,
-            mobile: newRow?.phone || metaPhone,
-            referralCode: newRow?.referral_code || autoCode,
-            referredByCode: finalReferredBy,
-            referredByName: finalReferredBy
-              ? resolveReferrerInfo(finalReferredBy, uplineLookupManagers, uplineResolvedName).name
-              : resolvedRef?.name,
-            registeredDate: new Date().toISOString().split('T')[0],
-            status: 'active',
-            referredRestaurantsCount: 0,
-            totalSalesGenerated: 0,
-            walletBalance: 0,
-            totalRewardsEarned: 0,
-            firstOrderBonusClaimed: false,
-            referralBonusEarned: 0,
-          };
-        }
+        const resolvedRef = profile.referred_by
+          ? resolveReferrerInfo(profile.referred_by, uplineLookupManagers, uplineResolvedName)
+          : null;
+        manager = {
+          id: profile.id,
+          name: profile.full_name || profile.name || 'Manager',
+          mobile: profile.phone || '',
+          referralCode: profile.referral_code,
+          referredByCode: resolvedRef ? (isInitialSystemReferralCode(profile.referred_by) ? INITIAL_SYSTEM_REFERRER_CODE : resolvedRef.code) : undefined,
+          referredByName: resolvedRef?.name,
+          registeredDate: profile.created_at ? profile.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+          status: mapManagerRecordStatus(profile),
+          isActive: !isManagerRecordDeactivated(profile),
+          deactivatedAt: profile.deactivated_at || null,
+          referredRestaurantsCount: 0,
+          totalSalesGenerated: 0,
+          // Do not seed walletBalance / totalRewardsEarned from raw DB columns before live sales & deduplicated referral bonuses resolve
+          walletBalance: 0,
+          totalRewardsEarned: 0,
+          firstOrderBonusClaimed: profile.first_order_bonus_claimed ?? false,
+          referralBonusEarned: 0,
+        };
 
         setCurrentManager(manager);
         setAllManagers(prev => [manager, ...prev.filter(m => m.id !== manager.id)]);
@@ -3071,9 +3040,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               localStorage.getItem(`purit_manager_password_${m.id}`) ||
               localStorage.getItem(`purit_manager_password_${m.phone}`) ||
               localStorage.getItem(`purit_manager_password_${m.referral_code}`) ||
-              (m.name?.toLowerCase() === 'shaima' ? 'shaima' :
-               m.name?.toLowerCase() === 'shabna' ? 'shabna' :
-               m.name?.toLowerCase().includes('sana') ? 'sanu@2004' : '');
+              '';
 
             if (resolvedPass) {
               try {
@@ -3635,7 +3602,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       try {
-        const [{ data: mgrRow }, { error: userErr }] = await Promise.all([
+        const [{ data: mgrRow, error: mgrErr }, { error: userErr }] = await Promise.all([
           supabase
             .from('circle_managers')
             .select('id, phone, status, is_active')
@@ -3646,6 +3613,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         if (cancelled) return;
 
+        // If the manager row was deleted OR deactivated/inactive, force immediate logout
+        if (!mgrErr && !mgrRow) {
+          await forceDeactivatedLogout(
+            'Your manager account was removed or deactivated by Admin. Please contact support.'
+          );
+          return;
+        }
+
         if (mgrRow && isManagerRecordDeactivated(mgrRow)) {
           persistLocalManagerStatus(currentManager.id, 'deactivated', mgrRow.phone || currentManager.mobile);
           await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
@@ -3653,7 +3628,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         const authErrMsg = String(userErr?.message || '').toLowerCase();
-        if (authErrMsg.includes('banned') || authErrMsg.includes('user from sub claim') || authErrMsg.includes('not found')) {
+        if (
+          authErrMsg.includes('banned') ||
+          authErrMsg.includes('user from sub claim') ||
+          authErrMsg.includes('not found') ||
+          authErrMsg.includes('session_not_found') ||
+          authErrMsg.includes('invalid claim')
+        ) {
           await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
         }
       } catch {
@@ -4105,6 +4086,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const password = (data.password || 'password123').trim();
       const newReferralCode = await generateUniqueReferralCode();
 
+      pendingSignupPhoneRef.current = cleanPhone;
+
       // 1. Supabase Auth signup
       const { data: authResult, error: authError } = await supabase.auth.signUp({
         email,
@@ -4249,6 +4232,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         success: false,
         message: err.message || 'An error occurred during registration.'
       };
+    } finally {
+      pendingSignupPhoneRef.current = null;
     }
   };
 
@@ -4345,12 +4330,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       }
 
-      // 2. Post-auth check on circle_managers: if deactivated, revoke session immediately
-      const { data: mgrStatusRow } = await supabase
+      // 2. Post-auth check on circle_managers: if missing/deleted or deactivated, revoke session immediately
+      const { data: mgrStatusRow, error: mgrStatusErr } = await supabase
         .from('circle_managers')
         .select('id, phone, status, is_active')
         .eq('id', authData.user.id)
         .maybeSingle();
+
+      if (!mgrStatusErr && !mgrStatusRow) {
+        const msg = 'Your manager account was removed or deactivated by Admin. Please contact support.';
+        await forceDeactivatedLogout(msg);
+        return {
+          success: false,
+          message: msg,
+        };
+      }
 
       if (
         (mgrStatusRow && isManagerRecordDeactivated(mgrStatusRow)) ||
@@ -4442,15 +4436,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { success: false, message: 'Invalid Admin Access Code. Enter the active admin passcode to unlock.' };
   };
 
-  const logout = async () => {
+  const logout = async (options?: { clearAllPuritKeys?: boolean }) => {
     setAuthNotice(null);
     localStorage.removeItem('purit_admin_authenticated');
     localStorage.removeItem('purit_manager_subview');
     localStorage.removeItem('purit_admin_subview');
     if (typeof window !== 'undefined') {
       try {
+        const clearAllPurit = options?.clearAllPuritKeys !== false;
         Object.keys(localStorage).forEach(k => {
           if (k.startsWith('sb-')) {
+            localStorage.removeItem(k);
+          } else if (clearAllPurit && k.startsWith('purit_')) {
+            if (k === 'purit_admin_passcode') return;
             localStorage.removeItem(k);
           }
         });
