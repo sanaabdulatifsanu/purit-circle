@@ -52,9 +52,13 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
     );
   };
 
-  // All referred managers (nodes that have a referring upline)
+  // All referred managers (nodes that have a valid referring upline, never self)
   const allReferredManagers = useMemo(() => {
-    return allManagers.filter(m => Boolean(m.referredByCode));
+    return allManagers.filter(
+      m =>
+        Boolean(m.referredByCode?.trim()) &&
+        m.referredByCode!.trim().toUpperCase() !== m.referralCode?.trim().toUpperCase()
+    );
   }, [allManagers]);
 
   // Counts for status filter options
@@ -63,21 +67,26 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
   }, [allReferredManagers]);
 
   const inactiveCount = useMemo(() => {
-    return allReferredManagers.filter(m => m.status === 'inactive').length;
+    return allReferredManagers.filter(m => m.status !== 'active').length;
   }, [allReferredManagers]);
 
   // Group all referred managers by unique referrer
   const groupedReferrals = useMemo(() => {
     const groupsMap = new Map<string, ReferrerGroup>();
 
-    allManagers.forEach(mgr => {
+    allReferredManagers.forEach(mgr => {
       if (!mgr.referredByCode) return;
 
       const resolved = resolveReferrerInfo(mgr.referredByCode, allManagers, mgr.referredByName);
       const refCode = resolved.code;
       const isFounderNode = isInitialSystemReferralCode(mgr.referredByCode);
       const uplineMgr = !isFounderNode
-        ? allManagers.find(m => m.referralCode?.trim().toUpperCase() === refCode.trim().toUpperCase())
+        ? allManagers.find(
+            m =>
+              m.id !== mgr.id &&
+              ((mgr.referredById && m.id === mgr.referredById) ||
+                m.referralCode?.trim().toUpperCase() === refCode.trim().toUpperCase())
+          )
         : undefined;
       const refName = resolved.name;
       const referrerManagerId = !isFounderNode && uplineMgr ? uplineMgr.id : undefined;
@@ -95,7 +104,7 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
     });
 
     return Array.from(groupsMap.values());
-  }, [allManagers]);
+  }, [allManagers, allReferredManagers]);
 
   // Filtered groups based on search and status dropdown
   const filteredGroups = useMemo(() => {
@@ -106,7 +115,9 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
         // Filter referred managers by status
         let matchingManagers = group.referredManagers;
         if (statusFilter !== 'all') {
-          matchingManagers = matchingManagers.filter(m => m.status === statusFilter);
+          matchingManagers = matchingManagers.filter(m =>
+            statusFilter === 'active' ? m.status === 'active' : m.status !== 'active'
+          );
         }
 
         // Filter by search query

@@ -36,6 +36,7 @@ export interface Manager {
   email?: string;
   referralCode: string; // e.g. A1001, 1001
   referredByCode?: string; // e.g. 1001
+  referredById?: string;
   referredByName?: string;
   registeredDate: string;
   status: ManagerStatus;

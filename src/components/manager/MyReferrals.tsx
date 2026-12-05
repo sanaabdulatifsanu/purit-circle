@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useApp, getDownlineReferralBonusStatus } from '../../context/AppContext';
+import { useApp, getDownlineReferralBonusStatus, getDirectlyReferredManagers } from '../../context/AppContext';
 import { 
   Copy, 
   Check, 
@@ -15,10 +15,8 @@ export const MyReferrals: React.FC = () => {
   const formattedBonus = `₹${directReferralBonus.toLocaleString('en-IN')}`;
   const myCode = (currentManager.referralCode || '').trim();
 
-  // Managers referred directly by current manager (case-insensitive referral code match)
-  const myReferredManagers = allManagers.filter(
-    m => m.referredByCode?.trim().toUpperCase() === myCode.toUpperCase()
-  );
+  // Managers referred directly by current manager (strict own code/ID match, never self)
+  const myReferredManagers = getDirectlyReferredManagers(allManagers, currentManager);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(currentManager.referralCode);

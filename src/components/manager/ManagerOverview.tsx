@@ -1,5 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { useApp, getDownlineReferralBonusStatus, computeDeduplicatedReferralBonus } from '../../context/AppContext';
+import {
+  useApp,
+  getDownlineReferralBonusStatus,
+  computeDeduplicatedReferralBonus,
+  getDirectlyReferredManagers,
+} from '../../context/AppContext';
 import { 
   Store, 
   Clock, 
@@ -31,12 +36,11 @@ export const ManagerOverview: React.FC = () => {
   // Filter manager's own restaurants
   const userRestaurants = restaurants.filter(r => r.managerId === currentManager.id);
   
-  // Filter people referred by this manager's unique referral code
-  const userReferredPeople = allManagers.filter(
-    m => m.referredByCode?.toUpperCase() === currentManager.referralCode?.toUpperCase()
-  );
+  // Filter managers referred directly by this manager's own referral code / ID (never self or shared sponsor peers)
+  const userReferredPeople = getDirectlyReferredManagers(allManagers, currentManager);
 
 
+  const totalReferredCount = userRestaurants.length + userReferredPeople.length;
   const activeCount = userRestaurants.filter(r => r.status === 'active').length;
   const fallbackRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
 
@@ -233,10 +237,10 @@ export const ManagerOverview: React.FC = () => {
               </div>
               <div className="mt-1.5 sm:mt-2">
                 <div className="text-lg sm:text-2xl font-black text-[#113829] tabular-nums leading-none">
-                  {userRestaurants.length}
+                  {totalReferredCount}
                 </div>
                 <div className="text-[10px] sm:text-[11px] text-[#78847D] mt-1 truncate">
-                  {activeCount} active {activeCount === 1 ? 'outlet' : 'outlets'}
+                  {userRestaurants.length} {userRestaurants.length === 1 ? 'outlet' : 'outlets'} • {userReferredPeople.length} {userReferredPeople.length === 1 ? 'manager' : 'managers'}
                 </div>
               </div>
             </div>

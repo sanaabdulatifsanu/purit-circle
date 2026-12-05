@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { useApp, getDeduplicatedReferralBonusEntries } from '../../context/AppContext';
+import { useApp, getDeduplicatedReferralBonusEntries, getDirectlyReferredManagers } from '../../context/AppContext';
 import { 
   Coins, 
   Sparkles, 
@@ -51,9 +51,7 @@ export const MyEarnings: React.FC = () => {
   }, [dedupedBonusEntries]);
 
   const approvedOutletsCount = restaurants.filter(r => r.managerId === currentManager.id && r.status === 'active').length;
-  const referredManagers = allManagers.filter(
-    m => m.referredByCode?.toUpperCase() === currentManager.referralCode?.toUpperCase()
-  );
+  const referredManagers = getDirectlyReferredManagers(allManagers, currentManager);
   const directBonusesCredited = dedupedBonusEntries.size;
   const pendingQualifyingCount = Math.max(0, referredManagers.length - directBonusesCredited);
 

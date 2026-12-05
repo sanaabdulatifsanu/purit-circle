@@ -59,12 +59,27 @@ export const AdminReferralRewards: React.FC = () => {
             <h3 className="text-sm font-bold text-[#123C32]">Direct Manager Referral Relationships</h3>
             <p className="text-xs text-[#78847D]">Audit of qualifying restaurant sales and {formattedBonus} credit approvals</p>
           </div>
-          <span className="text-xs font-semibold text-[#1B6B50]">{allManagers.filter(m => m.referredByCode).length} Relationships</span>
+          <span className="text-xs font-semibold text-[#1B6B50]">
+            {
+              allManagers.filter(
+                m =>
+                  Boolean(m.referredByCode?.trim()) &&
+                  m.referredByCode!.trim().toUpperCase() !== m.referralCode?.trim().toUpperCase()
+              ).length
+            }{' '}
+            Relationships
+          </span>
         </div>
 
         {/* Mobile Cards */}
         <div className="md:hidden divide-y divide-[#E2E9E3]">
-          {allManagers.filter(m => m.referredByCode).map(mgr => {
+          {allManagers
+            .filter(
+              m =>
+                Boolean(m.referredByCode?.trim()) &&
+                m.referredByCode!.trim().toUpperCase() !== m.referralCode?.trim().toUpperCase()
+            )
+            .map(mgr => {
             const bonusStatus = getDownlineReferralBonusStatus(mgr, restaurants, salesTransactions);
             const hasOutlets = bonusStatus.approvedOutlets > 0;
             const hasFirstSale = bonusStatus.hasFirstSale;
@@ -133,7 +148,13 @@ export const AdminReferralRewards: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E9E3]">
-              {allManagers.filter(m => m.referredByCode).map(mgr => {
+              {allManagers
+                .filter(
+                  m =>
+                    Boolean(m.referredByCode?.trim()) &&
+                    m.referredByCode!.trim().toUpperCase() !== m.referralCode?.trim().toUpperCase()
+                )
+                .map(mgr => {
                 const bonusStatus = getDownlineReferralBonusStatus(mgr, restaurants, salesTransactions);
                 const hasOutlets = bonusStatus.approvedOutlets > 0;
                 const hasFirstSale = bonusStatus.hasFirstSale;

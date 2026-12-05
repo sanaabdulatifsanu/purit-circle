@@ -203,9 +203,18 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 // Main Purit tenant organization ID on purit-psi.vercel.app
 export const PURIT_ORIGINAL_ORG_ID = 'dOMMflYkbkZ29fqsRYZd';
 
-// Helper to generate a unique referral code (e.g. A1001, A1002, A1003)
+// Helper to generate a unique referral code (e.g. A1002, A1004) cleanly via RPC + fallback scan
 export const generateUniqueReferralCode = async (): Promise<string> => {
   try {
+    try {
+      const { data: rpcCode, error: rpcErr } = await supabase.rpc('generate_unique_circle_referral_code');
+      if (!rpcErr && typeof rpcCode === 'string' && rpcCode.trim()) {
+        return rpcCode.trim().toUpperCase();
+      }
+    } catch {
+      // Fallback to direct table scan when RPC is not yet deployed
+    }
+
     const existingCodes = new Set<string>();
     let maxNum = 1000;
 
@@ -228,7 +237,6 @@ export const generateUniqueReferralCode = async (): Promise<string> => {
       });
     }
 
-    // A1001 is already held by Sana Abdulatif
     existingCodes.add('A1001');
 
     let nextNum = Math.max(maxNum + 1, 1002);
@@ -242,6 +250,39 @@ export const generateUniqueReferralCode = async (): Promise<string> => {
     console.error('Error generating referral code:', err);
     return `A${Math.floor(1002 + Math.random() * 8998)}`;
   }
+};
+
+// Global strict relationship rule: matches only direct downlines whose sponsor code/ID equals the referrer's own code/ID (never self or shared sponsor)
+export const isDirectlyReferredBy = (
+  candidate: Pick<Manager, 'id' | 'referredByCode' | 'referredById'> | null | undefined,
+  referrer: Pick<Manager, 'id' | 'referralCode'> | null | undefined
+): boolean => {
+  if (!candidate?.id || !referrer?.id) return false;
+  if (candidate.id === referrer.id) return false;
+
+  if (candidate.referredById && candidate.referredById === referrer.id) {
+    return true;
+  }
+
+  const referrerCode = (referrer.referralCode || '').trim().toUpperCase();
+  const candidateSponsorCode = (candidate.referredByCode || '').trim().toUpperCase();
+  if (!referrerCode || !candidateSponsorCode) return false;
+
+  return candidateSponsorCode === referrerCode;
+};
+
+export const getDirectlyReferredManagers = (
+  managers: Manager[],
+  referrer: Pick<Manager, 'id' | 'referralCode'> | null | undefined
+): Manager[] => {
+  if (!referrer?.id) return [];
+  const seenIds = new Set<string>();
+  return (managers || []).filter(m => {
+    if (!isDirectlyReferredBy(m, referrer)) return false;
+    if (seenIds.has(m.id)) return false;
+    seenIds.add(m.id);
+    return true;
+  });
 };
 
 export const INITIAL_SYSTEM_REFERRER_CODE = '1001';
@@ -385,11 +426,9 @@ export const getDeduplicatedReferralBonusEntries = (
   const bonusBySourceKey = new Map<string, number>();
   const cleanRefCode = referrer.referralCode?.trim().toUpperCase();
 
-  // 1. Qualified downline managers (deduplicated strictly by downline manager.id)
-  if (cleanRefCode && perReferralBonus > 0) {
-    managersList.forEach(m => {
-      if (!m?.id || m.id === referrer.id) return;
-      if (m.referredByCode?.trim().toUpperCase() !== cleanRefCode) return;
+  // 1. Qualified downline managers (strictly direct downlines, deduplicated by manager.id)
+  if (perReferralBonus > 0) {
+    getDirectlyReferredManagers(managersList, referrer).forEach(m => {
       if (getDownlineReferralBonusStatus(m, restaurantsList, salesTransactionsList).isCredited) {
         bonusBySourceKey.set(`mgr:${m.id}`, perReferralBonus);
       }
@@ -2337,9 +2376,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!cleanRefCode || perReferralBonus <= 0) return 0;
 
     const qualifiedIds = new Set<string>();
-    managersList.forEach(m => {
-      if (!m?.id || m.id === referrer.id) return;
-      if (m.referredByCode?.trim().toUpperCase() !== cleanRefCode) return;
+    getDirectlyReferredManagers(managersList, referrer).forEach(m => {
       if (isReferredManagerBonusQualified(m, restaurantsList, transactionsList)) {
         qualifiedIds.add(m.id);
       }
@@ -2372,7 +2409,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (referralBonusSyncInFlightRef.current.has(downlineMgr.id)) continue;
 
       const uplineMgr = managersList.find(
-        m => m.id !== downlineMgr.id && m.referralCode?.trim().toUpperCase() === refCode
+        m =>
+          m.id !== downlineMgr.id &&
+          ((downlineMgr.referredById && m.id === downlineMgr.referredById) ||
+            m.referralCode?.trim().toUpperCase() === refCode)
       );
       const targetRest = status.firstSaleRestaurant;
       if (!uplineMgr || !targetRest) continue;
@@ -2541,7 +2581,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!managerId) return;
     try {
       const resolvedCode = (activeMgrOverride?.referralCode || currentManager.referralCode || '').trim();
-      const [reqRes, custRes, downlineRes] = await Promise.all([
+      const [reqRes, custRes, rpcDownlineRes, directDownlineRes] = await Promise.all([
         supabase
           .from('circle_restaurant_requests')
           .select('*')
@@ -2549,28 +2589,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         supabase
           .from('customers')
           .select('*'),
+        supabase.rpc('get_my_referred_managers'),
         resolvedCode
           ? supabase
               .from('circle_managers')
-              .select('id, name, referral_code, referred_by, first_order_bonus_claimed, referral_bonus')
-              .ilike('referred_by', resolvedCode)
+              .select('id, name, referral_code, referred_by, referred_by_id, first_order_bonus_claimed, referral_bonus')
+              .or(`referred_by.ilike.${resolvedCode},referred_by_id.eq.${managerId}`)
           : Promise.resolve({ data: null, error: null }),
       ]);
 
-      if (reqRes.error) {
-        console.error('Error fetching manager circle_restaurant_requests from Supabase:', reqRes.error);
-      }
-      if (custRes.error) {
-        console.error('Error fetching manager customers from Supabase:', custRes.error);
-      }
+      const rawDownlines: any[] =
+        !rpcDownlineRes.error && Array.isArray(rpcDownlineRes.data)
+          ? rpcDownlineRes.data
+          : Array.isArray(directDownlineRes.data)
+            ? directDownlineRes.data
+            : [];
 
       const downlineIds = new Set<string>(
-        (downlineRes.data || []).map((d: any) => d.id).filter(Boolean)
+        rawDownlines
+          .filter((d: any) => d?.id && d.id !== managerId)
+          .map((d: any) => d.id)
       );
-      allManagers.forEach(m => {
-        if (resolvedCode && m.referredByCode?.trim().toUpperCase() === resolvedCode.toUpperCase()) {
-          downlineIds.add(m.id);
-        }
+      getDirectlyReferredManagers(allManagers, { id: managerId, referralCode: resolvedCode }).forEach(m => {
+        downlineIds.add(m.id);
       });
 
       const managersForMap: Manager[] = [...allManagers];
@@ -2579,14 +2620,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (idx >= 0) managersForMap[idx] = activeMgrOverride;
         else managersForMap.unshift(activeMgrOverride);
       }
-      (downlineRes.data || []).forEach((d: any) => {
-        if (d?.id && !managersForMap.some(m => m.id === d.id)) {
+      rawDownlines.forEach((d: any) => {
+        if (d?.id && d.id !== managerId && !managersForMap.some(m => m.id === d.id)) {
           managersForMap.push({
             ...EMPTY_MANAGER,
             id: d.id,
             name: d.name || 'Manager',
             referralCode: d.referral_code || '',
             referredByCode: d.referred_by || resolvedCode || undefined,
+            referredById: d.referred_by_id || managerId,
             firstOrderBonusClaimed: d.first_order_bonus_claimed ?? false,
             referralBonusEarned: Number(d.referral_bonus) || 0,
           });
@@ -2642,30 +2684,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Fetch referred managers from public.circle_managers where referred_by matches logged-in manager's referral_code
-  const fetchReferredManagers = async (referralCode: string) => {
-    if (!referralCode) return;
+  // Fetch referred managers from public.circle_managers where referred_by/referred_by_id matches logged-in manager
+  const fetchReferredManagers = async (referralCode: string, managerIdOverride?: string) => {
+    const activeMgrId = managerIdOverride || currentManager.id;
+    const cleanCode = (referralCode || '').trim();
+    if (!cleanCode && !activeMgrId) return;
     try {
-      const { data, error } = await supabase
-        .from('circle_managers')
-        .select('*')
-        .ilike('referred_by', referralCode.trim());
+      let rows: any[] | null = null;
+      let fetchErr: any = null;
 
-      if (error) {
-        console.error('Error fetching referred managers from Supabase:', error);
+      const { data: rpcRows, error: rpcErr } = await supabase.rpc('get_my_referred_managers');
+      if (!rpcErr && Array.isArray(rpcRows)) {
+        rows = rpcRows;
+      } else {
+        let query = supabase.from('circle_managers').select('*');
+        if (cleanCode && activeMgrId) {
+          query = query.or(`referred_by.ilike.${cleanCode},referred_by_id.eq.${activeMgrId}`);
+        } else if (cleanCode) {
+          query = query.ilike('referred_by', cleanCode);
+        } else if (activeMgrId) {
+          query = query.eq('referred_by_id', activeMgrId);
+        }
+        const directRes = await query;
+        rows = directRes.data;
+        fetchErr = directRes.error;
+      }
+
+      if (fetchErr) {
+        console.error('Error fetching referred managers from Supabase:', fetchErr);
         return;
       }
 
-      if (data) {
-        const mapped: Manager[] = data.map((m: any) => {
+      if (rows) {
+        const mappedRaw: Manager[] = rows.map((m: any) => {
           const refCode = m.referral_code;
           const refByCode = m.referred_by || undefined;
           return {
             id: m.id,
-            name: m.name || 'Manager',
+            name: m.full_name || m.name || 'Manager',
             mobile: m.phone || '',
             referralCode: refCode,
             referredByCode: refByCode,
+            referredById: m.referred_by_id || undefined,
             referredByName: refByCode
               ? resolveReferrerInfo(refByCode, allManagers, m.referred_by_name).name
               : undefined,
@@ -2682,9 +2742,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
         });
 
+        const directOnly = getDirectlyReferredManagers(mappedRaw, {
+          id: activeMgrId,
+          referralCode: cleanCode,
+        });
+
         setAllManagers(prev => {
-          const others = prev.filter(p => !mapped.some(m => m.id === p.id));
-          return [...mapped, ...others];
+          const preservedSelf = prev.filter(p => p.id === activeMgrId);
+          return [
+            ...preservedSelf,
+            ...directOnly.filter(m => m.id !== activeMgrId),
+          ];
         });
       }
     } catch (err) {
@@ -2930,6 +2998,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           mobile: profile.phone || '',
           referralCode: profile.referral_code,
           referredByCode: resolvedRef ? (isInitialSystemReferralCode(profile.referred_by) ? INITIAL_SYSTEM_REFERRER_CODE : resolvedRef.code) : undefined,
+          referredById: profile.referred_by_id || undefined,
           referredByName: resolvedRef?.name,
           registeredDate: profile.created_at ? profile.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
           status: mapManagerRecordStatus(profile),
@@ -2945,12 +3014,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
 
         setCurrentManager(manager);
-        setAllManagers(prev => [manager, ...prev.filter(m => m.id !== manager.id)]);
+        setAllManagers([manager]);
 
         // Wait for all required reward, restaurant, referral, and ledger queries before exposing authenticated UI
         await Promise.all([
           fetchManagerRestaurants(manager.id, manager),
-          fetchReferredManagers(manager.referralCode),
+          fetchReferredManagers(manager.referralCode, manager.id),
           fetchWalletTransactions(manager.id),
         ]);
 
@@ -3059,6 +3128,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               mobile: m.phone || '',
               referralCode: m.referral_code,
               referredByCode: m.referred_by || undefined,
+              referredById: m.referred_by_id || undefined,
               referredByName: m.referred_by_name || undefined,
               registeredDate: m.created_at ? m.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
               status: mapManagerRecordStatus(m),
@@ -3396,21 +3466,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .subscribe()
       );
 
-      // 2. Real-time updates on circle_managers for referred managers
-      if (currentManager.referralCode) {
+      // 2. Real-time updates on circle_managers for referred managers (case-insensitive code or referred_by_id)
+      if (currentManager.referralCode || currentManager.id) {
+        const myRefCodeUpper = (currentManager.referralCode || '').trim().toUpperCase();
         channels.push(
           supabase
-            .channel(`realtime:referrals:${currentManager.referralCode}`)
+            .channel(`realtime:referrals:${currentManager.id}`)
             .on(
               'postgres_changes',
               {
                 event: '*',
                 schema: 'public',
                 table: 'circle_managers',
-                filter: `referred_by=eq.${currentManager.referralCode}`,
               },
-              () => {
-                fetchReferredManagers(currentManager.referralCode);
+              (payload) => {
+                const changedRow = (payload.new || payload.old) as any;
+                if (!changedRow || changedRow.id === currentManager.id) return;
+                const rowRefCode = String(changedRow.referred_by || '').trim().toUpperCase();
+                const matchesRef =
+                  changedRow.referred_by_id === currentManager.id ||
+                  (myRefCodeUpper && rowRefCode === myRefCodeUpper);
+                if (matchesRef) {
+                  void fetchReferredManagers(currentManager.referralCode, currentManager.id);
+                  void fetchManagerRestaurants(currentManager.id, currentManager);
+                }
               }
             )
             .subscribe()
@@ -4097,34 +4176,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const isInitialCode = isInitialSystemReferralCode(enteredReferral);
       let validReferrerCode = isInitialCode ? INITIAL_SYSTEM_REFERRER_CODE : enteredReferral;
       let validReferrerName = isInitialCode ? INITIAL_SYSTEM_REFERRER_NAME : '';
+      let validReferrerId: string | null = null;
 
       if (!isInitialCode) {
         let resolvedRefCode: string | null = null;
         let resolvedRefName: string | null = null;
+        let resolvedRefId: string | null = null;
 
-        const { data: rpcRef } = await supabase.rpc('lookup_referrer_by_code', {
-          code_input: enteredReferral,
-        });
-        if (Array.isArray(rpcRef) && rpcRef.length > 0 && rpcRef[0]?.referral_code) {
-          resolvedRefCode = rpcRef[0].referral_code;
-          resolvedRefName = rpcRef[0].name || null;
+        try {
+          const { data: fullRef } = await supabase.rpc('resolve_circle_referrer', {
+            code_input: enteredReferral,
+          });
+          if (Array.isArray(fullRef) && fullRef.length > 0 && fullRef[0]?.referral_code) {
+            resolvedRefId = fullRef[0].id || null;
+            resolvedRefCode = fullRef[0].referral_code;
+            resolvedRefName = fullRef[0].name || null;
+          }
+        } catch {
+          // Fallback to lookup_referrer_by_code below
         }
 
         if (!resolvedRefCode) {
+          const { data: rpcRef } = await supabase.rpc('lookup_referrer_by_code', {
+            code_input: enteredReferral,
+          });
+          if (Array.isArray(rpcRef) && rpcRef.length > 0 && rpcRef[0]?.referral_code) {
+            resolvedRefCode = rpcRef[0].referral_code;
+            resolvedRefName = rpcRef[0].name || null;
+          }
+        }
+
+        if (!resolvedRefCode || !resolvedRefId) {
           const { data: refCheck } = await supabase
             .from('circle_managers')
-            .select('name, referral_code')
+            .select('id, name, referral_code')
             .ilike('referral_code', enteredReferral)
             .maybeSingle();
           if (refCheck?.referral_code) {
-            resolvedRefCode = refCheck.referral_code;
-            resolvedRefName = refCheck.name || null;
+            resolvedRefId = resolvedRefId || refCheck.id || null;
+            resolvedRefCode = resolvedRefCode || refCheck.referral_code;
+            resolvedRefName = resolvedRefName || refCheck.name || null;
           }
         }
 
         if (!resolvedRefCode) {
           const localMatch = allManagers.find(m => m.referralCode.trim().toUpperCase() === enteredReferral);
           if (localMatch) {
+            resolvedRefId = localMatch.id || null;
             resolvedRefCode = localMatch.referralCode;
             resolvedRefName = localMatch.name;
           }
@@ -4138,6 +4236,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         validReferrerCode = resolvedRefCode;
         validReferrerName = resolvedRefName || '';
+        validReferrerId = resolvedRefId;
       }
 
       const email = formatAuthEmail(cleanPhone);
@@ -4262,19 +4361,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn('Could not save password locally:', e);
       }
 
-      // 2. Insert into public.circle_managers with exact schema:
-      // id (auth user id), name, phone, referral_code, referred_by, wallet_balance: 0, first_order_bonus_claimed: false
-      const { error: profileError } = await supabase
+      // 2. Insert into public.circle_managers with exact schema + optional referred_by_id:
+      const insertPayload: Record<string, any> = {
+        id: authUserId,
+        name: data.name.trim(),
+        phone: cleanPhone,
+        referral_code: newReferralCode,
+        referred_by: validReferrerCode,
+        wallet_balance: 0,
+        first_order_bonus_claimed: false,
+      };
+      if (validReferrerId) {
+        insertPayload.referred_by_id = validReferrerId;
+      }
+
+      let { error: profileError } = await supabase
         .from('circle_managers')
-        .insert({
-          id: authUserId,
-          name: data.name.trim(),
-          phone: cleanPhone,
-          referral_code: newReferralCode,
-          referred_by: validReferrerCode,
-          wallet_balance: 0,
-          first_order_bonus_claimed: false,
-        });
+        .insert(insertPayload);
+
+      if (profileError && String(profileError.message || '').includes('referred_by_id')) {
+        delete insertPayload.referred_by_id;
+        const retryInsert = await supabase.from('circle_managers').insert(insertPayload);
+        profileError = retryInsert.error;
+      }
 
       if (profileError) {
         console.warn('Profile insert note:', profileError.message);
@@ -4289,6 +4398,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           mobile: cleanPhone,
           referralCode: newReferralCode,
           referredByCode: validReferrerCode,
+          referredById: validReferrerId || undefined,
           referredByName: validReferrerName || undefined,
           registeredDate: new Date().toISOString().split('T')[0],
           status: 'active',
@@ -4302,11 +4412,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
 
         setCurrentManager(newMgr);
-        setAllManagers(prev => [newMgr, ...prev.filter(m => m.id !== newMgr.id)]);
+        setAllManagers([newMgr]);
 
         await Promise.all([
-          fetchManagerRestaurants(authUserId),
-          fetchReferredManagers(newReferralCode),
+          fetchManagerRestaurants(authUserId, newMgr),
+          fetchReferredManagers(newReferralCode, authUserId),
           fetchWalletTransactions(authUserId),
         ]);
 
