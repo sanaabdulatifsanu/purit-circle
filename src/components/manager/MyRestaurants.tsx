@@ -76,23 +76,33 @@ export const MyRestaurants: React.FC = () => {
   const fallbackCommissionRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
 
   const productPercentageList = React.useMemo(() => {
+    const hasPersonalPct =
+      selectedRestaurant?.personalPercentage !== null &&
+      selectedRestaurant?.personalPercentage !== undefined &&
+      Number.isFinite(Number(selectedRestaurant.personalPercentage));
+    const personalPct = hasPersonalPct ? Number(selectedRestaurant!.personalPercentage) : null;
+
     const sourceList = erpProducts.length > 0 ? erpProducts : productCommissions;
     const activeItems = sourceList.filter(p => p.isActive !== false);
     if (activeItems.length > 0) {
       return activeItems.map(p => ({
         id: p.id || p.productId || p.productName,
         name: p.productName,
-        percent: Number.isFinite(Number(p.commissionPercent))
-          ? Number(p.commissionPercent)
-          : fallbackCommissionRate,
+        percent:
+          personalPct !== null
+            ? personalPct
+            : Number.isFinite(Number(p.commissionPercent))
+              ? Number(p.commissionPercent)
+              : fallbackCommissionRate,
       }));
     }
+    const effectiveRate = personalPct !== null ? personalPct : fallbackCommissionRate;
     return [
-      { id: 'default_hand_wash', name: 'Hand Wash 5L', percent: fallbackCommissionRate },
-      { id: 'default_foam_wash', name: 'Foam Wash 5L', percent: fallbackCommissionRate },
-      { id: 'default_hrt_roll', name: 'HRT Roll', percent: fallbackCommissionRate },
+      { id: 'default_hand_wash', name: 'Hand Wash 5L', percent: effectiveRate },
+      { id: 'default_foam_wash', name: 'Foam Wash 5L', percent: effectiveRate },
+      { id: 'default_hrt_roll', name: 'HRT Roll', percent: effectiveRate },
     ];
-  }, [erpProducts, productCommissions, fallbackCommissionRate]);
+  }, [erpProducts, productCommissions, fallbackCommissionRate, selectedRestaurant]);
 
   const handleDownloadLedger = () => {
     if (!selectedRestaurant) return;
@@ -136,13 +146,14 @@ export const MyRestaurants: React.FC = () => {
           ]);
         });
       } else {
+        const appliedRate = tx.appliedCommissionPercent ?? fallbackCommissionRate;
         rows.push([
           tx.date,
           orderRef,
           'Direct Invoice',
           1,
           tx.amount,
-          `${fallbackCommissionRate}%`,
+          `${appliedRate}%`,
           tx.rewardAmount,
         ]);
       }
@@ -526,6 +537,12 @@ export const MyRestaurants: React.FC = () => {
                       <ChevronRight className="w-4 h-4 text-[#1B6B50] shrink-0" />
                     )}
                     <span className="text-xs font-bold text-[#123C32]">Each Product Percentage</span>
+                    {selectedRestaurant.personalPercentage !== null &&
+                      selectedRestaurant.personalPercentage !== undefined && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#D5AE62]/20 text-[#123C32] border border-[#D5AE62]/50 shrink-0">
+                          Personal Rate: {selectedRestaurant.personalPercentage}%
+                        </span>
+                      )}
                   </div>
                   <span className="text-[10px] font-semibold text-[#78847D] shrink-0">
                     {productPercentageList.length} Products
@@ -533,16 +550,29 @@ export const MyRestaurants: React.FC = () => {
                 </button>
 
                 {isPercentagesOpen && (
-                  <div className="p-3 border-t border-[#E2E9E3] bg-white grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {productPercentageList.map(item => (
-                      <div
-                        key={item.id}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F7F5EF]/70 border border-[#E2E9E3]/80 text-xs"
-                      >
-                        <span className="font-medium text-[#202B27] truncate">{item.name}</span>
-                        <span className="font-bold text-[#1B6B50] shrink-0">— {item.percent}%</span>
-                      </div>
-                    ))}
+                  <div className="p-3 border-t border-[#E2E9E3] bg-white space-y-2.5">
+                    {selectedRestaurant.personalPercentage !== null &&
+                      selectedRestaurant.personalPercentage !== undefined && (
+                        <div className="px-3 py-2 rounded-lg bg-[#D5AE62]/15 border border-[#D5AE62]/40 flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#123C32]">
+                            Personal Outlet Commission (Active for new sales)
+                          </span>
+                          <span className="font-black text-[#123C32]">
+                            {selectedRestaurant.personalPercentage}%
+                          </span>
+                        </div>
+                      )}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {productPercentageList.map(item => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F7F5EF]/70 border border-[#E2E9E3]/80 text-xs"
+                        >
+                          <span className="font-medium text-[#202B27] truncate">{item.name}</span>
+                          <span className="font-bold text-[#1B6B50] shrink-0">— {item.percent}%</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

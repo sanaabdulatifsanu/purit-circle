@@ -87,6 +87,19 @@ export interface RestaurantReferral {
   forwardedAt?: string;
   referralBonusCredited?: boolean;
   referralBonusAmount?: number;
+  personalPercentage?: number | null;
+  personalPercentageUpdatedAt?: string;
+}
+
+export interface RestaurantRateHistoryEntry {
+  id: string;
+  restaurantId: string;
+  customerId?: string;
+  previousPercentage: number | null;
+  newPercentage: number | null;
+  effectiveFrom: string;
+  changedBy?: string;
+  note?: string;
 }
 
 export interface ProductSale {
@@ -112,6 +125,8 @@ export interface SalesTransaction {
   amount: number;
   items: ProductSale[];
   rewardAmount: number;
+  appliedCommissionPercent?: number;
+  isRateSnapshotted?: boolean;
   status: 'synced' | 'processed';
 }
 

@@ -32,6 +32,7 @@ export const NotificationsView: React.FC = () => {
     setClaimsViewMode,
     restaurants, 
     allManagers, 
+    defaultCommissionRate,
     forwardRestaurantToAdmin,
     approveRestaurant, 
     convertToPuritCustomer,
@@ -45,7 +46,12 @@ export const NotificationsView: React.FC = () => {
   // Convert to Purit Customer modal state
   const [convertTarget, setConvertTarget] = useState<{ id: string; name: string; managerName: string; managerCode: string; existingPurityId?: string } | null>(null);
   const [purityCustomerId, setPurityCustomerId] = useState('');
+  const [convertPersonalPct, setConvertPersonalPct] = useState<string>(String(defaultCommissionRate ?? 10));
   const [isConverting, setIsConverting] = useState(false);
+
+  // Quick Approve & Set Personal Percentage modal state
+  const [approveTarget, setApproveTarget] = useState<{ id: string; name: string } | null>(null);
+  const [approvePersonalPct, setApprovePersonalPct] = useState<string>(String(defaultCommissionRate ?? 10));
   const [processingId, setProcessingId] = useState<string | null>(null);
 
   const toggleExpand = (id: string) => {
@@ -62,13 +68,19 @@ export const NotificationsView: React.FC = () => {
       existingPurityId: autoId,
     });
     setPurityCustomerId(autoId);
+    setConvertPersonalPct(String(defaultCommissionRate ?? 10));
   };
 
   const handleConfirmConversion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!convertTarget || isConverting) return;
+    const parsedPct = convertPersonalPct.trim() === '' ? null : Number(convertPersonalPct);
+    const validPct = parsedPct !== null && Number.isFinite(parsedPct)
+      ? Math.max(0, Math.min(100, parsedPct))
+      : null;
+
     setIsConverting(true);
-    const res = await convertToPuritCustomer(convertTarget.id, purityCustomerId);
+    const res = await convertToPuritCustomer(convertTarget.id, purityCustomerId, validPct);
     setIsConverting(false);
     setConvertTarget(null);
     setActionFeedback({ type: res.success ? 'success' : 'error', message: res.message });
@@ -88,14 +100,27 @@ export const NotificationsView: React.FC = () => {
       ? verificationNotifs 
       : systemNotifs;
 
-  const handleApprove = async (restaurantId: string, restaurantName: string) => {
+  const handleApprove = (restaurantId: string, restaurantName: string) => {
     if (processingId === restaurantId) return;
-    setProcessingId(restaurantId);
-    const res = await approveRestaurant(restaurantId);
+    setApproveTarget({ id: restaurantId, name: restaurantName });
+    setApprovePersonalPct(String(defaultCommissionRate ?? 10));
+  };
+
+  const handleConfirmApproveWithRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!approveTarget || processingId === approveTarget.id) return;
+    const parsedPct = approvePersonalPct.trim() === '' ? null : Number(approvePersonalPct);
+    const validPct = parsedPct !== null && Number.isFinite(parsedPct)
+      ? Math.max(0, Math.min(100, parsedPct))
+      : null;
+
+    setProcessingId(approveTarget.id);
+    const res = await approveRestaurant(approveTarget.id, undefined, validPct);
     setProcessingId(null);
+    setApproveTarget(null);
     setActionFeedback({
       type: res.success ? 'success' : 'error',
-      message: res.success ? res.message : res.message,
+      message: res.message,
     });
     setTimeout(() => setActionFeedback(null), 5000);
   };
@@ -741,6 +766,28 @@ export const NotificationsView: React.FC = () => {
                 </p>
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-[#123C32] mb-1">
+                  Personal Commission Percentage (%)
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    max="100"
+                    required
+                    value={convertPersonalPct}
+                    onChange={(e) => setConvertPersonalPct(e.target.value)}
+                    className="w-full px-3.5 py-2.5 pr-8 text-xs font-bold bg-[#F7F5EF] border border-[#D5DDD7] rounded-xl focus:outline-none focus:border-[#1B6B50] focus:ring-1 focus:ring-[#1B6B50] text-[#123C32]"
+                  />
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#78847D]">%</span>
+                </div>
+                <p className="text-[10px] text-[#78847D] mt-1">
+                  Pre-filled with default ({defaultCommissionRate}%). Applies to this restaurant&apos;s sales and is logged with an effective timestamp.
+                </p>
+              </div>
+
               {/* Benefits Banner */}
               <div className="bg-[#21865A]/5 border border-[#21865A]/20 rounded-xl p-3 text-[11px] text-[#1B6B50] space-y-1">
                 <div className="flex items-center gap-1.5 font-medium">
@@ -779,6 +826,75 @@ export const NotificationsView: React.FC = () => {
                       <span>Confirm & Convert</span>
                     </>
                   )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Approve & Set Personal Commission Percentage */}
+      {approveTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+          <div
+            className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl p-6 max-w-md w-full shadow-2xl relative space-y-4 animate-in zoom-in-95 duration-200"
+            role="dialog"
+            aria-modal="true"
+          >
+            <button
+              type="button"
+              onClick={() => !processingId && setApproveTarget(null)}
+              className="absolute top-4 right-4 p-1.5 rounded-lg text-[#78847D] hover:text-[#123C32] hover:bg-[#F7F5EF] transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div>
+              <h3 className="text-base font-bold text-[#123C32]">Approve Restaurant</h3>
+              <p className="text-xs text-[#78847D] mt-0.5">
+                Set the active Personal Commission Percentage for <strong className="text-[#123C32]">{approveTarget.name}</strong> before approving.
+              </p>
+            </div>
+
+            <form onSubmit={handleConfirmApproveWithRate} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#123C32] mb-1">
+                  Personal Commission Percentage (%)
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    max="100"
+                    required
+                    value={approvePersonalPct}
+                    onChange={(e) => setApprovePersonalPct(e.target.value)}
+                    className="w-full px-3.5 py-2.5 pr-8 text-xs font-bold bg-[#F7F5EF] border border-[#D5DDD7] rounded-xl focus:outline-none focus:border-[#1B6B50] focus:ring-1 focus:ring-[#1B6B50] text-[#123C32]"
+                  />
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#78847D]">%</span>
+                </div>
+                <p className="text-[10px] text-[#78847D] mt-1">
+                  Default rate: {defaultCommissionRate}%. Future edits only affect new sales from that timestamp onward.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#E2E9E3]">
+                <button
+                  type="button"
+                  onClick={() => setApproveTarget(null)}
+                  disabled={Boolean(processingId)}
+                  className="px-4 py-2 border border-[#D5DDD7] text-[#78847D] hover:text-[#123C32] rounded-xl text-xs font-semibold hover:bg-[#F7F5EF] transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(processingId)}
+                  className="px-5 py-2 bg-[#21865A] hover:bg-[#1B6B50] text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{processingId ? 'Approving...' : 'Confirm Approval'}</span>
                 </button>
               </div>
             </form>

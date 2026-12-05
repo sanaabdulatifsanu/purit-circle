@@ -13,7 +13,8 @@ import {
   RewardItem, 
   RewardClaim, 
   NotificationItem, 
-  RewardRuleConfig 
+  RewardRuleConfig,
+  RestaurantRateHistoryEntry
 } from '../types';
 import { 
   REWARD_ITEMS, 
@@ -52,9 +53,13 @@ interface AppContextType {
   
   // Actions
   addRestaurantReferral: (data: Partial<RestaurantReferral>) => Promise<{ success: boolean; message: string }>;
+  addRestaurantAsAdmin: (data: Partial<RestaurantReferral> & { personalPercentage?: number | null }) => Promise<{ success: boolean; purityId: string; message: string }>;
   forwardRestaurantToAdmin: (requestId: string) => Promise<{ success: boolean; message: string }>;
-  approveRestaurant: (id: string, mappedPurityId?: string) => Promise<{ success: boolean; purityId: string; message: string }>;
-  convertToPuritCustomer: (id: string, mappedPurityId?: string) => Promise<{ success: boolean; purityId: string; message: string }>;
+  approveRestaurant: (id: string, mappedPurityId?: string, personalPercentage?: number | null) => Promise<{ success: boolean; purityId: string; message: string }>;
+  convertToPuritCustomer: (id: string, mappedPurityId?: string, personalPercentage?: number | null) => Promise<{ success: boolean; purityId: string; message: string }>;
+  updateRestaurantPersonalPercentage: (restaurantId: string, newPercentage: number | null, note?: string) => Promise<{ success: boolean; message: string }>;
+  fetchRestaurantRateHistory: (restaurantId: string) => Promise<RestaurantRateHistoryEntry[]>;
+  restaurantRateHistory: RestaurantRateHistoryEntry[];
   rejectRestaurant: (id: string, reason?: string) => Promise<void>;
   toggleRestaurantStatus: (id: string) => void;
   submitRewardClaim: (rewardId: string, notes?: string) => { success: boolean; message: string };
@@ -562,6 +567,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [productCommissions, setProductCommissions] = useState<ProductCommission[]>(loadStoredProductCommissions);
   const [erpProducts, setErpProducts] = useState<ProductCommission[]>(loadStoredProductCommissions);
+  const [restaurantRateHistory, setRestaurantRateHistory] = useState<RestaurantRateHistoryEntry[]>([]);
   const productCommissionsRef = useRef<ProductCommission[]>(productCommissions);
   const defaultCommissionRateRef = useRef<number>(defaultCommissionRate);
   const salesTransactionsRef = useRef<SalesTransaction[]>(salesTransactions);
@@ -871,6 +877,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resolveErpCustomerName(linkedCustomer) ||
         (erpOptions?.erpNameMap?.get(req.id) || '').trim();
 
+      let storedPersonalPct: number | null = null;
+      const dbPctRaw = req.personal_percentage ?? linkedCustomer?.personal_percentage;
+      if (dbPctRaw !== null && dbPctRaw !== undefined && dbPctRaw !== '' && Number.isFinite(Number(dbPctRaw))) {
+        storedPersonalPct = Number(dbPctRaw);
+      } else {
+        try {
+          const localPct = localStorage.getItem(`purit_rest_pct_${req.id}`);
+          if (localPct !== null && localPct !== '' && Number.isFinite(Number(localPct))) {
+            storedPersonalPct = Number(localPct);
+          }
+        } catch {
+          // Ignore storage error
+        }
+      }
+
       mapped.push({
         id: req.id,
         managerId: req.manager_id,
@@ -905,6 +926,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         referralBonusAmount: Number(req.referral_bonus_amount) || 0,
         submissionDate: dateStr,
         mappedPurityId: isMappedOrApproved ? resolvedPurityId : undefined,
+        personalPercentage: storedPersonalPct,
+        personalPercentageUpdatedAt: req.personal_percentage_updated_at || undefined,
       });
     });
 
@@ -941,6 +964,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? new Date(ts).toISOString().split('T')[0]
         : new Date().toISOString().split('T')[0];
 
+      let custPersonalPct: number | null = null;
+      if (c.personal_percentage !== null && c.personal_percentage !== undefined && c.personal_percentage !== '' && Number.isFinite(Number(c.personal_percentage))) {
+        custPersonalPct = Number(c.personal_percentage);
+      } else {
+        try {
+          const localPct = localStorage.getItem(`purit_rest_pct_${c.id}`);
+          if (localPct !== null && localPct !== '' && Number.isFinite(Number(localPct))) {
+            custPersonalPct = Number(localPct);
+          }
+        } catch {
+          // Ignore storage error
+        }
+      }
+
       mapped.push({
         id: c.id,
         managerId: c.circle_manager_id,
@@ -965,6 +1002,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         customerId: c.id,
         submissionDate: dateStr,
         mappedPurityId: isMappedOrApproved ? resolvedPurityId : undefined,
+        personalPercentage: custPersonalPct,
       });
     });
 
@@ -1032,6 +1070,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fallbackRate: number,
     rulesList: ProductCommission[] = productCommissionsRef.current
   ): SalesTransaction => {
+    // Immutable historical rate snapshots: never recalculate past snapshotted sales/rewards
+    if (tx.isRateSnapshotted) {
+      return tx;
+    }
+
     const items = (tx.items || []).map(item => {
       const pct = resolveProductCommissionPercent(
         item.productId,
@@ -1523,7 +1566,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const activeProductRules = productCommissionsRef.current;
       const globalFallbackRate = defaultCommissionRateRef.current ?? 10;
 
+      // Load immutable historical rate snapshots from Supabase + local cache
+      const saleIds = salesData
+        .map((s: any) => String(s.id || '').trim())
+        .filter(Boolean);
+
+      type SaleSnapshotRecord = {
+        sale_id: string;
+        restaurant_id?: string;
+        customer_id?: string;
+        sale_amount: number;
+        commission_percentage: number;
+        reward_amount: number;
+        item_snapshots?: any[];
+        sale_created_at?: string;
+      };
+
+      const snapshotMap = new Map<string, SaleSnapshotRecord>();
+      try {
+        const rawLocalSnaps = localStorage.getItem('purit_sale_reward_snapshots_v1');
+        if (rawLocalSnaps) {
+          const parsedLocal = JSON.parse(rawLocalSnaps);
+          if (parsedLocal && typeof parsedLocal === 'object') {
+            Object.entries(parsedLocal).forEach(([k, v]: [string, any]) => {
+              if (v && typeof v === 'object') snapshotMap.set(k, v as SaleSnapshotRecord);
+            });
+          }
+        }
+      } catch {
+        // Ignore storage parse error
+      }
+
+      if (saleIds.length > 0) {
+        try {
+          const { data: dbSnapshots, error: snapErr } = await supabase
+            .from('circle_sales_reward_snapshots')
+            .select('*')
+            .in('sale_id', saleIds);
+          if (!snapErr && Array.isArray(dbSnapshots)) {
+            dbSnapshots.forEach((snap: any) => {
+              if (snap?.sale_id) {
+                snapshotMap.set(String(snap.sale_id), {
+                  sale_id: String(snap.sale_id),
+                  restaurant_id: snap.restaurant_id || undefined,
+                  customer_id: snap.customer_id || undefined,
+                  sale_amount: Number(snap.sale_amount) || 0,
+                  commission_percentage: Number(snap.commission_percentage) || 0,
+                  reward_amount: Number(snap.reward_amount) || 0,
+                  item_snapshots: Array.isArray(snap.item_snapshots) ? snap.item_snapshots : undefined,
+                  sale_created_at: snap.sale_created_at || undefined,
+                });
+              }
+            });
+          }
+        } catch {
+          // Graceful fallback if table hasn't been created yet
+        }
+      }
+
+      const newSnapshotsToPersist: SaleSnapshotRecord[] = [];
+
       const liveTransactions: SalesTransaction[] = salesData.map((sale: any) => {
+        const saleId = String(sale.id || `SALE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
         const saleCustId = sale.customerId || '';
         const matchedRest = approvedRestLookup.get(saleCustId);
         const matchedCust = customersById.get(saleCustId);
@@ -1532,6 +1636,90 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           allManagers.find(m => m.id === resolvedMgrId) ||
           (currentManager.id === resolvedMgrId ? currentManager : undefined);
         const mgrFallbackRate = matchedMgr?.commissionRate ?? globalFallbackRate;
+        const hasPersonalRestRate =
+          matchedRest?.personalPercentage !== null &&
+          matchedRest?.personalPercentage !== undefined &&
+          Number.isFinite(Number(matchedRest.personalPercentage));
+        const activeRestRate = hasPersonalRestRate
+          ? Number(matchedRest!.personalPercentage)
+          : mgrFallbackRate;
+
+        const rawTimestamp = String(sale.createdAt || sale.created_at || sale.saleDate || sale.date || new Date().toISOString());
+        const dateStr = rawTimestamp.includes('T') ? rawTimestamp.split('T')[0] : rawTimestamp.slice(0, 10);
+        const restaurantName =
+          resolveErpCustomerName(matchedCust) ||
+          matchedRest?.restaurantName ||
+          sale.customerName ||
+          'Approved Restaurant';
+
+        const existingSnapshot = snapshotMap.get(saleId);
+        if (existingSnapshot) {
+          const snapItems: ProductSale[] = Array.isArray(existingSnapshot.item_snapshots) && existingSnapshot.item_snapshots.length > 0
+            ? existingSnapshot.item_snapshots.map((it: any, idx: number) => ({
+                productId: String(it.productId || `item_${idx}`),
+                productName: String(it.productName || 'Purit Product'),
+                category: String(it.category || 'Hygiene Supplies'),
+                unitsSold: Number(it.unitsSold) || 0,
+                unitPrice: Number(it.unitPrice) || 0,
+                totalAmount: Number(it.totalAmount) || 0,
+                commissionPercent: Number.isFinite(Number(it.commissionPercent))
+                  ? Number(it.commissionPercent)
+                  : existingSnapshot.commission_percentage,
+                rewardAmount: Number.isFinite(Number(it.rewardAmount))
+                  ? Number(it.rewardAmount)
+                  : Math.round((Number(it.totalAmount) || 0) * (existingSnapshot.commission_percentage / 100)),
+              }))
+            : extractRawSaleItems(sale).map((rawItem: any, idx: number) => {
+                const itemId = String(rawItem?.itemId || rawItem?.productId || rawItem?.id || `item_${idx}`);
+                const catalogItem = itemsById.get(itemId);
+                const unitsSold = Number(rawItem?.quantity ?? rawItem?.qty ?? rawItem?.unitsSold ?? rawItem?.count ?? 1) || 0;
+                const unitPrice = Number(
+                  rawItem?.unitPrice ?? rawItem?.price ?? rawItem?.rate ?? catalogItem?.price ?? catalogItem?.sellingPrice ?? 0
+                ) || 0;
+                const lineTotal = Number(rawItem?.total ?? rawItem?.totalAmount ?? rawItem?.amount ?? 0) || Math.round(unitsSold * unitPrice);
+                const resolvedProductName =
+                  catalogItem?.name ||
+                  catalogItem?.itemName ||
+                  catalogItem?.title ||
+                  rawItem?.productName ||
+                  rawItem?.itemName ||
+                  rawItem?.name ||
+                  'Purit Product';
+                const pct = existingSnapshot.commission_percentage;
+                return {
+                  productId: itemId,
+                  productName: resolvedProductName,
+                  category: catalogItem?.category || rawItem?.category || 'Hygiene Supplies',
+                  unitsSold,
+                  unitPrice,
+                  totalAmount: lineTotal,
+                  commissionPercent: pct,
+                  rewardAmount: Math.round(lineTotal * (pct / 100)),
+                };
+              });
+
+          const snapTotal =
+            Number(sale.totalAmount ?? sale.total ?? sale.grandTotal ?? sale.netTotal ?? sale.amount ?? 0) ||
+            existingSnapshot.sale_amount ||
+            snapItems.reduce((s, it) => s + it.totalAmount, 0);
+
+          return {
+            id: saleId,
+            invoiceNumber: sale.invoiceNumber || sale.invoiceNo || sale.billNo || sale.orderNumber || undefined,
+            restaurantId: matchedRest?.id || saleCustId,
+            restaurantName,
+            managerId: resolvedMgrId,
+            managerName: matchedRest?.managerName || currentManager.name || 'Manager',
+            date: dateStr,
+            createdAt: rawTimestamp,
+            amount: snapTotal,
+            items: snapItems,
+            rewardAmount: existingSnapshot.reward_amount,
+            appliedCommissionPercent: existingSnapshot.commission_percentage,
+            isRateSnapshotted: true,
+            status: 'synced',
+          };
+        }
 
         const resolvedItems: ProductSale[] = extractRawSaleItems(sale).map((rawItem: any, idx: number) => {
           const itemId = String(rawItem?.itemId || rawItem?.productId || rawItem?.id || `item_${idx}`);
@@ -1549,12 +1737,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             rawItem?.itemName ||
             rawItem?.name ||
             'Purit Product';
-          const commissionPercent = resolveProductCommissionPercent(
-            itemId,
-            resolvedProductName,
-            mgrFallbackRate,
-            activeProductRules
-          );
+          const commissionPercent = hasPersonalRestRate
+            ? activeRestRate
+            : resolveProductCommissionPercent(
+                itemId,
+                resolvedProductName,
+                mgrFallbackRate,
+                activeProductRules
+              );
           const itemRewardAmount = Math.round(lineTotal * (commissionPercent / 100));
 
           return {
@@ -1573,17 +1763,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const itemsRewardSum = resolvedItems.reduce((sum, it) => sum + (it.rewardAmount ?? 0), 0);
         const saleTotal =
           Number(sale.totalAmount ?? sale.total ?? sale.grandTotal ?? sale.netTotal ?? sale.amount ?? 0) || itemsSum;
-        const rawTimestamp = String(sale.createdAt || sale.created_at || sale.saleDate || sale.date || new Date().toISOString());
-        const dateStr = rawTimestamp.includes('T') ? rawTimestamp.split('T')[0] : rawTimestamp.slice(0, 10);
+        const computedReward =
+          resolvedItems.length > 0 && itemsSum > 0
+            ? itemsRewardSum
+            : Math.round(saleTotal * (activeRestRate / 100));
+        const effectiveAppliedPct =
+          hasPersonalRestRate
+            ? activeRestRate
+            : saleTotal > 0 && resolvedItems.length > 0 && itemsSum > 0
+              ? Math.round((computedReward / itemsSum) * 10000) / 100
+              : activeRestRate;
 
-        const restaurantName =
-          resolveErpCustomerName(matchedCust) ||
-          matchedRest?.restaurantName ||
-          sale.customerName ||
-          'Approved Restaurant';
+        const newSnap: SaleSnapshotRecord = {
+          sale_id: saleId,
+          restaurant_id: matchedRest?.id || saleCustId,
+          customer_id: saleCustId,
+          sale_amount: saleTotal,
+          commission_percentage: effectiveAppliedPct,
+          reward_amount: computedReward,
+          item_snapshots: resolvedItems.length > 0 ? resolvedItems : undefined,
+          sale_created_at: rawTimestamp,
+        };
+        snapshotMap.set(saleId, newSnap);
+        newSnapshotsToPersist.push(newSnap);
 
         return {
-          id: String(sale.id || `SALE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+          id: saleId,
           invoiceNumber: sale.invoiceNumber || sale.invoiceNo || sale.billNo || sale.orderNumber || undefined,
           restaurantId: matchedRest?.id || saleCustId,
           restaurantName,
@@ -1593,13 +1798,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           createdAt: rawTimestamp,
           amount: saleTotal,
           items: resolvedItems,
-          rewardAmount:
-            resolvedItems.length > 0 && itemsSum > 0
-              ? itemsRewardSum
-              : Math.round(saleTotal * (mgrFallbackRate / 100)),
+          rewardAmount: computedReward,
+          appliedCommissionPercent: effectiveAppliedPct,
+          isRateSnapshotted: true,
           status: 'synced',
         };
       });
+
+      if (newSnapshotsToPersist.length > 0) {
+        try {
+          const obj: Record<string, SaleSnapshotRecord> = {};
+          snapshotMap.forEach((v, k) => {
+            obj[k] = v;
+          });
+          localStorage.setItem('purit_sale_reward_snapshots_v1', JSON.stringify(obj));
+        } catch {
+          // Ignore storage quota error
+        }
+        void supabase.rpc('ensure_sale_reward_snapshots', {
+          snapshots_json: newSnapshotsToPersist,
+        });
+      }
 
       liveTransactions.sort((a, b) => {
         const timeA = Date.parse(a.createdAt || a.date) || 0;
@@ -3836,7 +4055,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const approveAndPromoteToCustomer = async (
     id: string,
     mappedPurityId?: string,
-    options?: { convertedLabel?: boolean }
+    options?: { convertedLabel?: boolean; personalPercentage?: number | null }
   ): Promise<{ success: boolean; purityId: string; message: string }> => {
     const target = restaurants.find(r => r.id === id);
     const relatedNotif = notifications.find(n => n.restaurantId === id || n.id === id);
@@ -3878,8 +4097,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ? id
       : `cust_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
+    const resolvedPersonalPct =
+      options?.personalPercentage !== undefined && options?.personalPercentage !== null
+        ? Math.max(0, Math.min(100, Math.round(Number(options.personalPercentage) * 100) / 100))
+        : (target?.personalPercentage ?? null);
+    const nowIso = new Date().toISOString();
+
     // 1. Insert restaurant into main Purit public.customers table ONLY upon Super Admin approval
-    const customerPayload = {
+    const customerPayload: Record<string, any> = {
       id: customerId,
       orgId: PURIT_ORIGINAL_ORG_ID,
       name: restName,
@@ -3892,10 +4117,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       balance: 0,
       gstin: `${finalMappedId} | MGR:${managerName}:${managerCode}`,
     };
+    if (resolvedPersonalPct !== null) {
+      customerPayload.personal_percentage = resolvedPersonalPct;
+    }
 
-    const { error: custErr } = await supabase
+    let { error: custErr } = await supabase
       .from('customers')
       .upsert(customerPayload, { onConflict: 'id' });
+
+    if (custErr && String(custErr.message || '').includes('personal_percentage')) {
+      delete customerPayload.personal_percentage;
+      const retry = await supabase
+        .from('customers')
+        .upsert(customerPayload, { onConflict: 'id' });
+      custErr = retry.error;
+    }
 
     if (custErr) {
       console.error('Error inserting approved restaurant into public.customers:', custErr);
@@ -3907,24 +4143,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // 2. Update request status to 'approved' in public.circle_restaurant_requests
-    const { error: reqErr } = await supabase
+    const reqUpdatePayload: Record<string, any> = {
+      status: 'approved',
+      purity_customer_id: finalMappedId,
+      customer_id: customerId,
+      approved_at: nowIso,
+    };
+    if (resolvedPersonalPct !== null) {
+      reqUpdatePayload.personal_percentage = resolvedPersonalPct;
+      reqUpdatePayload.personal_percentage_updated_at = nowIso;
+    }
+
+    let { error: reqErr } = await supabase
       .from('circle_restaurant_requests')
-      .update({
-        status: 'approved',
-        purity_customer_id: finalMappedId,
-        customer_id: customerId,
-        approved_at: new Date().toISOString(),
-      })
+      .update(reqUpdatePayload)
       .eq('id', id);
+
+    if (reqErr && String(reqErr.message || '').includes('personal_percentage')) {
+      delete reqUpdatePayload.personal_percentage;
+      delete reqUpdatePayload.personal_percentage_updated_at;
+      const retryReq = await supabase
+        .from('circle_restaurant_requests')
+        .update(reqUpdatePayload)
+        .eq('id', id);
+      reqErr = retryReq.error;
+    }
 
     if (reqErr) {
       console.error('Error updating circle_restaurant_requests status:', reqErr);
+    }
+
+    if (resolvedPersonalPct !== null) {
+      try {
+        localStorage.setItem(`purit_rest_pct_${id}`, String(resolvedPersonalPct));
+        localStorage.setItem(`purit_rest_pct_${customerId}`, String(resolvedPersonalPct));
+      } catch {
+        // Ignore storage error
+      }
+      try {
+        await supabase.from('circle_restaurant_rate_history').insert({
+          restaurant_id: id,
+          customer_id: customerId,
+          previous_percentage: null,
+          new_percentage: resolvedPersonalPct,
+          effective_from: nowIso,
+          changed_by: 'admin_sys_circle@puritcircle.com',
+          note: 'Initial personal percentage set during Admin approval',
+        });
+      } catch {
+        // Non-blocking if rate history migration hasn't been executed yet
+      }
     }
 
     localStorage.setItem(`purit_restaurant_status_${id}`, 'active');
     localStorage.setItem(`purit_converted_customer_${id}`, finalMappedId);
 
     const targetFallbackRate =
+      resolvedPersonalPct ??
       (target ? allManagers.find(m => m.id === target.managerId)?.commissionRate : undefined) ??
       defaultCommissionRateRef.current ??
       10;
@@ -3942,6 +4217,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               monthlySales: actualSales,
               totalSales: actualSales,
               totalRewardsGenerated: actualRewardAmount,
+              personalPercentage: resolvedPersonalPct,
+              personalPercentageUpdatedAt: resolvedPersonalPct !== null ? nowIso : r.personalPercentageUpdatedAt,
             }
           : r
       )
@@ -4248,17 +4525,332 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Admin approves restaurant, inserts into public.customers, and marks request 'approved'
   const approveRestaurant = async (
     id: string,
-    mappedPurityId?: string
+    mappedPurityId?: string,
+    personalPercentage?: number | null
   ): Promise<{ success: boolean; purityId: string; message: string }> => {
-    return approveAndPromoteToCustomer(id, mappedPurityId, { convertedLabel: false });
+    return approveAndPromoteToCustomer(id, mappedPurityId, {
+      convertedLabel: false,
+      personalPercentage,
+    });
   };
 
   // Convert restaurant directly to official Purit Customer on main Purit website (Purit ERP)
   const convertToPuritCustomer = async (
     id: string,
-    mappedPurityId?: string
+    mappedPurityId?: string,
+    personalPercentage?: number | null
   ): Promise<{ success: boolean; purityId: string; message: string }> => {
-    return approveAndPromoteToCustomer(id, mappedPurityId, { convertedLabel: true });
+    return approveAndPromoteToCustomer(id, mappedPurityId, {
+      convertedLabel: true,
+      personalPercentage,
+    });
+  };
+
+  // Admin directly adds a new approved restaurant with a Personal Commission Percentage (%)
+  const addRestaurantAsAdmin = async (
+    data: Partial<RestaurantReferral> & { personalPercentage?: number | null }
+  ): Promise<{ success: boolean; purityId: string; message: string }> => {
+    const restName = (data.restaurantName || '').trim() || 'Restaurant Outlet';
+    const contactName = (data.contactPerson || data.ownerName || restName).trim();
+    const phone = (data.mobile || '').trim();
+    const manager = allManagers.find(m => m.id === data.managerId) || allManagers[0];
+    const managerId = manager?.id || '';
+    const managerName = manager?.name || data.managerName || 'Admin Direct';
+    const managerCode = manager?.referralCode || data.managerReferralCode || '1001';
+    const finalMappedId = (
+      data.mappedPurityId ||
+      data.existingPurityCustomerId ||
+      `PUR-BLR-${Math.floor(1000 + Math.random() * 9000)}`
+    )
+      .trim()
+      .toUpperCase();
+    const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const customerId = `cust_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const nowIso = new Date().toISOString();
+    const personalPct =
+      data.personalPercentage !== undefined && data.personalPercentage !== null
+        ? Math.max(0, Math.min(100, Math.round(Number(data.personalPercentage) * 100) / 100))
+        : (defaultCommissionRateRef.current ?? 10);
+
+    try {
+      const addressParts = [data.address, data.city || 'Kochi', data.pinCode].filter(Boolean);
+      const customerPayload: Record<string, any> = {
+        id: customerId,
+        orgId: PURIT_ORIGINAL_ORG_ID,
+        name: restName,
+        shopName: restName,
+        phone,
+        circle_manager_id: managerId || null,
+        address: addressParts.join(', ') || null,
+        email: data.email || null,
+        route: 'approved',
+        balance: 0,
+        gstin: `${finalMappedId} | MGR:${managerName}:${managerCode}`,
+        personal_percentage: personalPct,
+      };
+
+      let { error: custErr } = await supabase.from('customers').upsert(customerPayload, { onConflict: 'id' });
+      if (custErr && String(custErr.message || '').includes('personal_percentage')) {
+        delete customerPayload.personal_percentage;
+        const retry = await supabase.from('customers').upsert(customerPayload, { onConflict: 'id' });
+        custErr = retry.error;
+      }
+      if (custErr) {
+        return { success: false, purityId: '', message: `Failed to create Purit customer: ${custErr.message}` };
+      }
+
+      if (managerId) {
+        const reqPayload: Record<string, any> = {
+          id: requestId,
+          name: restName,
+          shop_name: restName,
+          phone,
+          manager_id: managerId,
+          status: 'approved',
+          owner_name: data.ownerName || contactName,
+          contact_person: contactName,
+          email: data.email || null,
+          address: data.address || null,
+          city: data.city || 'Kochi',
+          state: data.state || 'Kerala',
+          pin_code: data.pinCode || null,
+          gst_number: data.gstNumber || null,
+          category: data.category || 'Casual Dining',
+          remarks: data.remarks || null,
+          manager_name: managerName,
+          manager_referral_code: managerCode,
+          purity_customer_id: finalMappedId,
+          customer_id: customerId,
+          approved_at: nowIso,
+          personal_percentage: personalPct,
+          personal_percentage_updated_at: nowIso,
+        };
+        let { error: reqErr } = await supabase.from('circle_restaurant_requests').insert(reqPayload);
+        if (reqErr && String(reqErr.message || '').includes('personal_percentage')) {
+          delete reqPayload.personal_percentage;
+          delete reqPayload.personal_percentage_updated_at;
+          await supabase.from('circle_restaurant_requests').insert(reqPayload);
+        }
+      }
+
+      try {
+        localStorage.setItem(`purit_rest_pct_${requestId}`, String(personalPct));
+        localStorage.setItem(`purit_rest_pct_${customerId}`, String(personalPct));
+        localStorage.setItem(`purit_restaurant_status_${requestId}`, 'active');
+        localStorage.setItem(`purit_converted_customer_${requestId}`, finalMappedId);
+      } catch {
+        // Ignore storage error
+      }
+
+      try {
+        await supabase.from('circle_restaurant_rate_history').insert({
+          restaurant_id: managerId ? requestId : customerId,
+          customer_id: customerId,
+          previous_percentage: null,
+          new_percentage: personalPct,
+          effective_from: nowIso,
+          changed_by: 'admin_sys_circle@puritcircle.com',
+          note: 'Initial personal percentage set during Admin restaurant creation',
+        });
+      } catch {
+        // Non-blocking if migration hasn't been executed
+      }
+
+      await fetchAllRestaurants();
+      return {
+        success: true,
+        purityId: finalMappedId,
+        message: `"${restName}" added as an approved Purit Customer (${finalMappedId}) at ${personalPct}% Personal Commission!`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        purityId: '',
+        message: err?.message || 'Failed to add restaurant from Admin.',
+      };
+    }
+  };
+
+  // Admin updates a restaurant's personal commission percentage for FUTURE sales only (past sales stay locked)
+  const updateRestaurantPersonalPercentage = async (
+    restaurantId: string,
+    newPercentage: number | null,
+    note?: string
+  ): Promise<{ success: boolean; message: string }> => {
+    const cleanPct =
+      newPercentage !== null && newPercentage !== undefined
+        ? Math.max(0, Math.min(100, Math.round(Number(newPercentage) * 100) / 100))
+        : null;
+
+    const target = restaurants.find(r => r.id === restaurantId || r.customerId === restaurantId);
+    const prevPct = target?.personalPercentage ?? null;
+    const nowIso = new Date().toISOString();
+
+    // 1. Lock snapshots for any existing sales of this restaurant BEFORE updating percentage
+    const existingRestTxs = salesTransactionsRef.current.filter(
+      tx =>
+        tx.restaurantId === restaurantId ||
+        (target?.id && tx.restaurantId === target.id) ||
+        (target?.customerId && tx.restaurantId === target.customerId) ||
+        (target?.mappedPurityId && tx.restaurantId === target.mappedPurityId)
+    );
+
+    if (existingRestTxs.length > 0) {
+      try {
+        const rawLocalSnaps = localStorage.getItem('purit_sale_reward_snapshots_v1');
+        const parsedLocal: Record<string, any> = rawLocalSnaps ? JSON.parse(rawLocalSnaps) : {};
+        const newSnaps: any[] = [];
+        existingRestTxs.forEach(tx => {
+          if (!parsedLocal[tx.id]) {
+            const appliedPct =
+              tx.appliedCommissionPercent ??
+              prevPct ??
+              (tx.amount > 0 ? Math.round((tx.rewardAmount / tx.amount) * 10000) / 100 : defaultCommissionRateRef.current ?? 10);
+            const snap = {
+              sale_id: tx.id,
+              restaurant_id: target?.id || restaurantId,
+              customer_id: target?.customerId || target?.id || restaurantId,
+              sale_amount: tx.amount,
+              commission_percentage: appliedPct,
+              reward_amount: tx.rewardAmount,
+              item_snapshots: tx.items.length > 0 ? tx.items : undefined,
+              sale_created_at: tx.createdAt || tx.date,
+            };
+            parsedLocal[tx.id] = snap;
+            newSnaps.push(snap);
+          }
+        });
+        localStorage.setItem('purit_sale_reward_snapshots_v1', JSON.stringify(parsedLocal));
+        if (newSnaps.length > 0) {
+          void supabase.rpc('ensure_sale_reward_snapshots', { snapshots_json: newSnaps });
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    // 2. Persist via Admin RPC (or direct Supabase fallback) without altering past sales
+    try {
+      const { error: rpcErr } = await supabase.rpc('admin_set_restaurant_personal_percentage', {
+        target_restaurant_id: target?.id || restaurantId,
+        new_percentage: cleanPct,
+        note_text: note || null,
+      });
+
+      if (rpcErr) {
+        await Promise.all([
+          supabase
+            .from('circle_restaurant_requests')
+            .update({
+              personal_percentage: cleanPct,
+              personal_percentage_updated_at: nowIso,
+            })
+            .eq('id', target?.id || restaurantId),
+          target?.customerId
+            ? supabase
+                .from('customers')
+                .update({ personal_percentage: cleanPct })
+                .eq('id', target.customerId)
+            : Promise.resolve(),
+          supabase.from('circle_restaurant_rate_history').insert({
+            restaurant_id: target?.id || restaurantId,
+            customer_id: target?.customerId || null,
+            previous_percentage: prevPct,
+            new_percentage: cleanPct,
+            effective_from: nowIso,
+            changed_by: 'admin_sys_circle@puritcircle.com',
+            note: note || 'Updated restaurant personal commission percentage',
+          }),
+        ]);
+      }
+    } catch {
+      // Non-blocking fallback to local state + localStorage
+    }
+
+    try {
+      const keys = [restaurantId, target?.id, target?.customerId].filter(Boolean) as string[];
+      keys.forEach(k => {
+        if (cleanPct !== null) {
+          localStorage.setItem(`purit_rest_pct_${k}`, String(cleanPct));
+        } else {
+          localStorage.removeItem(`purit_rest_pct_${k}`);
+        }
+      });
+    } catch {
+      // Ignore storage errors
+    }
+
+    // 3. Update restaurant's active percentage in state; NEVER touch past salesTransactions or totalRewardsGenerated
+    setRestaurants(prev =>
+      prev.map(r =>
+        r.id === restaurantId || r.id === target?.id || r.customerId === restaurantId
+          ? {
+              ...r,
+              personalPercentage: cleanPct,
+              personalPercentageUpdatedAt: nowIso,
+            }
+          : r
+      )
+    );
+
+    const historyItem: RestaurantRateHistoryEntry = {
+      id: `hist_${Date.now()}`,
+      restaurantId: target?.id || restaurantId,
+      customerId: target?.customerId,
+      previousPercentage: prevPct,
+      newPercentage: cleanPct,
+      effectiveFrom: nowIso,
+      changedBy: 'Admin',
+      note: note || 'Updated for future sales only',
+    };
+    setRestaurantRateHistory(prev => [historyItem, ...prev]);
+
+    return {
+      success: true,
+      message:
+        cleanPct !== null
+          ? `Personal percentage updated to ${cleanPct}% for future sales. Past sales remain locked at their original rate.`
+          : `Personal percentage cleared. Future sales will use global/product percentages; past sales remain unchanged.`,
+    };
+  };
+
+  const fetchRestaurantRateHistory = async (restaurantId: string): Promise<RestaurantRateHistoryEntry[]> => {
+    try {
+      const target = restaurants.find(r => r.id === restaurantId || r.customerId === restaurantId);
+      const ids = Array.from(new Set([restaurantId, target?.id, target?.customerId].filter(Boolean) as string[]));
+      const { data, error } = await supabase
+        .from('circle_restaurant_rate_history')
+        .select('*')
+        .in('restaurant_id', ids)
+        .order('effective_from', { ascending: false });
+
+      if (!error && Array.isArray(data)) {
+        const mapped: RestaurantRateHistoryEntry[] = data.map((row: any) => ({
+          id: String(row.id),
+          restaurantId: String(row.restaurant_id),
+          customerId: row.customer_id || undefined,
+          previousPercentage:
+            row.previous_percentage !== null && row.previous_percentage !== undefined
+              ? Number(row.previous_percentage)
+              : null,
+          newPercentage:
+            row.new_percentage !== null && row.new_percentage !== undefined
+              ? Number(row.new_percentage)
+              : null,
+          effectiveFrom: String(row.effective_from || row.created_at),
+          changedBy: row.changed_by || undefined,
+          note: row.note || undefined,
+        }));
+        setRestaurantRateHistory(prev => {
+          const others = prev.filter(h => !ids.includes(h.restaurantId));
+          return [...mapped, ...others];
+        });
+        return mapped;
+      }
+    } catch {
+      // Fallback to in-memory history if table isn't migrated yet
+    }
+    return restaurantRateHistory.filter(h => h.restaurantId === restaurantId);
   };
 
   // Admin rejects restaurant request (updates circle_restaurant_requests, does not touch public.customers)
@@ -4826,9 +5418,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notifications,
       rewardRules,
       addRestaurantReferral,
+      addRestaurantAsAdmin,
       forwardRestaurantToAdmin,
       approveRestaurant,
       convertToPuritCustomer,
+      updateRestaurantPersonalPercentage,
+      fetchRestaurantRateHistory,
+      restaurantRateHistory,
       rejectRestaurant,
       toggleRestaurantStatus,
       approveReferralBonus,
