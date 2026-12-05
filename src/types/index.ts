@@ -36,7 +36,9 @@ export interface Manager {
   referredByCode?: string; // e.g. 1001
   referredByName?: string;
   registeredDate: string;
-  status: 'active' | 'inactive';
+  status: 'active' | 'inactive' | 'deactivated';
+  isActive?: boolean;
+  deactivatedAt?: string | null;
   referredRestaurantsCount: number;
   totalSalesGenerated: number;
   walletBalance: number;

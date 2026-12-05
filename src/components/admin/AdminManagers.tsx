@@ -90,7 +90,9 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
     const matchesSearch = m.name.toLowerCase().includes(search.toLowerCase()) ||
                           m.referralCode.toLowerCase().includes(search.toLowerCase()) ||
                           m.mobile.includes(search);
-    const matchesStatus = statusFilter === 'all' || m.status === statusFilter;
+    const matchesStatus =
+      statusFilter === 'all' ||
+      (statusFilter === 'active' ? m.status === 'active' : m.status !== 'active');
     return matchesSearch && matchesStatus;
   });
 
@@ -101,7 +103,7 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
     }
   };
 
-  const nextStatus = pendingManager ? (pendingManager.status === 'active' ? 'inactive' : 'active') : 'inactive';
+  const nextStatus = pendingManager ? (pendingManager.status === 'active' ? 'deactivated' : 'active') : 'deactivated';
 
   // Open Password Modal
   const handleOpenPasswordModal = (mgr: Manager) => {
@@ -669,7 +671,7 @@ export const AdminManagers: React.FC<AdminManagersProps> = ({
 
             <p className="text-[11px] text-[#78847D] leading-relaxed">
               {pendingManager.status === 'active'
-                ? '⚠️ Once deactivated, the manager cannot attribute new restaurants or receive automated commission payouts until reactivated.'
+                ? '⚠️ Once deactivated, this manager will be immediately logged out, blocked from signing back in or re-registering, and denied all data access until reactivated.'
                 : '✅ Once activated, the manager will immediately resume earning commission on attributed restaurant orders.'}
             </p>
 

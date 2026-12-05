@@ -124,6 +124,8 @@ interface AppContextType {
   isAuthenticated: boolean;
   isAuthLoading: boolean;
   isRewardsReady: boolean;
+  authNotice: string | null;
+  clearAuthNotice: () => void;
   role: Role;
   setRole: (role: Role) => void;
   loginAsManager: (mobile?: string, password?: string) => Promise<{ success: boolean; message: string }>;
@@ -454,6 +456,63 @@ export const computeDeduplicatedReferralBonus = (
   return total;
 };
 
+export const DEACTIVATED_MANAGER_MESSAGE =
+  'Your account has been deactivated by Admin. Please contact support.';
+
+export const isManagerRecordDeactivated = (row: any): boolean => {
+  if (!row) return false;
+  if (row.is_active === false || row.isActive === false) return true;
+  const rawStatus = String(row.status || '').trim().toLowerCase();
+  if (['deactivated', 'inactive', 'suspended', 'disabled', 'blocked'].includes(rawStatus)) {
+    return true;
+  }
+  const rowId = String(row.id || '').trim();
+  if (rowId && typeof window !== 'undefined') {
+    try {
+      const localStatus = String(localStorage.getItem(`purit_manager_status_${rowId}`) || '').trim().toLowerCase();
+      if (['deactivated', 'inactive'].includes(localStatus)) {
+        return true;
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return false;
+};
+
+const mapManagerRecordStatus = (row: any): Manager['status'] => {
+  if (row?.is_active === false || row?.isActive === false) return 'deactivated';
+  const rawStatus = String(row?.status || '').trim().toLowerCase();
+  if (rawStatus === 'inactive') return 'inactive';
+  if (['deactivated', 'suspended', 'disabled', 'blocked'].includes(rawStatus)) return 'deactivated';
+  const rowId = String(row?.id || '').trim();
+  if (rowId && typeof window !== 'undefined') {
+    try {
+      const localStatus = String(localStorage.getItem(`purit_manager_status_${rowId}`) || '').trim().toLowerCase();
+      if (localStatus === 'inactive') return 'inactive';
+      if (localStatus === 'deactivated') return 'deactivated';
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return 'active';
+};
+
+const persistLocalManagerStatus = (managerId: string, status: Manager['status'], phone?: string) => {
+  if (typeof window === 'undefined' || !managerId) return;
+  try {
+    if (status === 'active') {
+      localStorage.removeItem(`purit_manager_status_${managerId}`);
+      if (phone) localStorage.removeItem(`purit_manager_status_phone_${normalizePhoneNumber(phone)}`);
+    } else {
+      localStorage.setItem(`purit_manager_status_${managerId}`, status);
+      if (phone) localStorage.setItem(`purit_manager_status_phone_${normalizePhoneNumber(phone)}`, status);
+    }
+  } catch {
+    // Ignore storage error
+  }
+};
+
 // Normalize phone numbers consistently (+91 / 0 / spaces -> 10-digit Indian mobile when applicable)
 export const normalizePhoneNumber = (identifier: string): string => {
   const digits = identifier.trim().replace(/\D/g, '');
@@ -590,6 +649,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const initialAdminActive = initialAdminSaved && initialRoute?.role === 'admin';
 
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const clearAuthNotice = () => setAuthNotice(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     return initialAdminActive;
   });
@@ -2608,7 +2669,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? resolveReferrerInfo(refByCode, allManagers, m.referred_by_name).name
               : undefined,
             registeredDate: m.created_at ? m.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
-            status: 'active',
+            status: mapManagerRecordStatus(m),
+            isActive: !isManagerRecordDeactivated(m),
+            deactivatedAt: m.deactivated_at || null,
             referredRestaurantsCount: 0,
             totalSalesGenerated: 0,
             walletBalance: Number(m.wallet_balance) || 0,
@@ -2663,6 +2726,89 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const forceLogoutInFlightRef = useRef<boolean>(false);
+
+  const checkManagerDeactivatedByIdentifier = async (identifier: string): Promise<boolean> => {
+    const trimmed = (identifier || '').trim();
+    if (!trimmed) return false;
+    const normalizedPhone = normalizePhoneNumber(trimmed);
+
+    // 1. Check in-memory manager list first
+    const localMatch = allManagers.find(m => {
+      if (m.id === trimmed) return true;
+      if (normalizedPhone && normalizePhoneNumber(m.mobile || '') === normalizedPhone) return true;
+      if (m.email && m.email.toLowerCase() === trimmed.toLowerCase()) return true;
+      return false;
+    });
+    if (localMatch && isManagerRecordDeactivated(localMatch)) {
+      return true;
+    }
+
+    // 2. Check localStorage fallback status cache
+    try {
+      const idStatus = String(localStorage.getItem(`purit_manager_status_${trimmed}`) || '').toLowerCase();
+      if (idStatus === 'deactivated' || idStatus === 'inactive') {
+        return true;
+      }
+      if (normalizedPhone) {
+        const phoneCached = String(localStorage.getItem(`purit_manager_status_phone_${normalizedPhone}`) || '').toLowerCase();
+        if (phoneCached === 'deactivated' || phoneCached === 'inactive') {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+
+    // 3. Authoritative Supabase pre-auth RPC check
+    try {
+      const { data: rpcStatus, error: rpcErr } = await supabase.rpc('check_manager_account_status', {
+        identifier_input: trimmed,
+      });
+      if (!rpcErr && rpcStatus && typeof rpcStatus === 'object') {
+        if (rpcStatus.is_deactivated === true || isManagerRecordDeactivated(rpcStatus)) {
+          return true;
+        }
+      }
+    } catch {
+      // Fall back to direct lookup if RPC isn't deployed yet
+    }
+
+    // 4. Best-effort direct table check
+    if (normalizedPhone) {
+      try {
+        const { data: rows } = await supabase
+          .from('circle_managers')
+          .select('id, phone, status, is_active')
+          .limit(100);
+        if (Array.isArray(rows)) {
+          const matchedRow = rows.find(
+            (r: any) =>
+              normalizePhoneNumber(r?.phone || '') === normalizedPhone || r?.id === trimmed
+          );
+          if (matchedRow && isManagerRecordDeactivated(matchedRow)) {
+            return true;
+          }
+        }
+      } catch {
+        // Non-blocking if RLS restricts unauthenticated lookup
+      }
+    }
+
+    return false;
+  };
+
+  const forceDeactivatedLogout = async (notice: string = DEACTIVATED_MANAGER_MESSAGE) => {
+    if (forceLogoutInFlightRef.current) return;
+    forceLogoutInFlightRef.current = true;
+    try {
+      await logout();
+      setAuthNotice(notice);
+    } finally {
+      forceLogoutInFlightRef.current = false;
+    }
+  };
+
   // Load complete manager profile and related data (deduplicated for concurrent callers)
   const loadManagerProfile = async (userId: string, authUser?: any) => {
     const existing = inFlightProfileLoadRef.current.get(userId);
@@ -2708,6 +2854,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setIsRewardsReady(true);
           }
           return;
+        }
+
+        // Enforce deactivated manager block on session restoration / login / refresh
+        if (profile && isManagerRecordDeactivated(profile)) {
+          await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+          return;
+        }
+        if (!profile) {
+          const isDeactivatedPreCheck = await checkManagerDeactivatedByIdentifier(
+            authUser?.email || authUser?.user_metadata?.phone || userId
+          );
+          if (isDeactivatedPreCheck) {
+            await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+            return;
+          }
         }
 
         let manager: Manager;
@@ -2757,7 +2918,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             referredByCode: resolvedRef ? (isInitialSystemReferralCode(profile.referred_by) ? INITIAL_SYSTEM_REFERRER_CODE : resolvedRef.code) : undefined,
             referredByName: resolvedRef?.name,
             registeredDate: profile.created_at ? profile.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
-            status: 'active',
+            status: mapManagerRecordStatus(profile),
+            isActive: !isManagerRecordDeactivated(profile),
+            deactivatedAt: profile.deactivated_at || null,
             referredRestaurantsCount: 0,
             totalSalesGenerated: 0,
             // Do not seed walletBalance / totalRewardsEarned from raw DB columns before live sales & deduplicated referral bonuses resolve
@@ -2930,7 +3093,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               referredByCode: m.referred_by || undefined,
               referredByName: m.referred_by_name || undefined,
               registeredDate: m.created_at ? m.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
-              status: 'active',
+              status: mapManagerRecordStatus(m),
+              isActive: !isManagerRecordDeactivated(m),
+              deactivatedAt: m.deactivated_at || null,
               referredRestaurantsCount: 0,
               totalSalesGenerated: 0,
               walletBalance: Number(m.wallet_balance) || 0,
@@ -3224,7 +3389,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const channels: ReturnType<typeof supabase.channel>[] = [];
 
     if (currentManager?.id) {
-      // 1. Real-time updates on circle_managers (wallet_balance, referral_code)
+      // 1. Real-time updates on circle_managers (status revocation, wallet_balance, referral_code)
       channels.push(
         supabase
           .channel(`realtime:manager:${currentManager.id}`)
@@ -3237,13 +3402,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               filter: `id=eq.${currentManager.id}`,
             },
             (payload) => {
+              if (payload.eventType === 'DELETE') {
+                void forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+                return;
+              }
               const row = payload.new as any;
               if (row) {
+                if (isManagerRecordDeactivated(row)) {
+                  persistLocalManagerStatus(currentManager.id, 'deactivated', row.phone || currentManager.mobile);
+                  void forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+                  return;
+                }
                 setCurrentManager(prev => ({
                   ...prev,
                   referralCode: row.referral_code || prev.referralCode,
                   name: row.name || prev.name,
                   mobile: row.phone || prev.mobile,
+                  status: mapManagerRecordStatus(row),
+                  isActive: !isManagerRecordDeactivated(row),
                   firstOrderBonusClaimed: row.first_order_bonus_claimed ?? prev.firstOrderBonusClaimed,
                 }));
               }
@@ -3445,6 +3621,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       channels.forEach(ch => supabase.removeChannel(ch));
     };
   }, [currentManager?.id, currentManager?.referralCode, isAuthenticated, role]);
+
+  // Re-verify active manager status on route/tab changes, window focus, and periodic intervals
+  useEffect(() => {
+    if (!isAuthenticated || role !== 'manager' || !currentManager?.id) return;
+
+    let cancelled = false;
+    const verifyActiveSession = async () => {
+      if (cancelled) return;
+      if (isManagerRecordDeactivated({ id: currentManager.id, status: currentManager.status, isActive: currentManager.isActive })) {
+        await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+        return;
+      }
+
+      try {
+        const [{ data: mgrRow }, { error: userErr }] = await Promise.all([
+          supabase
+            .from('circle_managers')
+            .select('id, phone, status, is_active')
+            .eq('id', currentManager.id)
+            .maybeSingle(),
+          supabase.auth.getUser(),
+        ]);
+
+        if (cancelled) return;
+
+        if (mgrRow && isManagerRecordDeactivated(mgrRow)) {
+          persistLocalManagerStatus(currentManager.id, 'deactivated', mgrRow.phone || currentManager.mobile);
+          await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+          return;
+        }
+
+        const authErrMsg = String(userErr?.message || '').toLowerCase();
+        if (authErrMsg.includes('banned') || authErrMsg.includes('user from sub claim') || authErrMsg.includes('not found')) {
+          await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+        }
+      } catch {
+        // Ignore transient offline network errors
+      }
+    };
+
+    void verifyActiveSession();
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void verifyActiveSession();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const intervalId = window.setInterval(() => {
+      void verifyActiveSession();
+    }, 25000);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [isAuthenticated, role, currentManager?.id, currentManager?.status, currentManager?.isActive, managerSubView]);
 
   // Requirement 2: Add Restaurant
   // Saves submitted restaurant to public.circle_restaurant_requests with status: 'pending' (NOT public.customers)
@@ -3792,13 +4029,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     password?: string;
   }): Promise<{ success: boolean; message: string }> => {
     try {
-      const cleanPhone = normalizePhoneNumber(data.mobile);
+      setAuthNotice(null);
+      const rawIdentifier = data.mobile.trim();
+      const cleanPhone = normalizePhoneNumber(rawIdentifier);
       const enteredReferral = data.referralCode.trim().toUpperCase();
 
       if (!cleanPhone || cleanPhone.length < 10) {
         return {
           success: false,
           message: 'Please enter a valid 10-digit mobile number.'
+        };
+      }
+
+      // Block deactivated managers from re-registering with the same mobile number or email
+      const isDeactivatedPhone =
+        (await checkManagerDeactivatedByIdentifier(rawIdentifier)) ||
+        (cleanPhone !== rawIdentifier && (await checkManagerDeactivatedByIdentifier(cleanPhone)));
+      if (isDeactivatedPhone) {
+        setAuthNotice(DEACTIVATED_MANAGER_MESSAGE);
+        return {
+          success: false,
+          message: DEACTIVATED_MANAGER_MESSAGE,
         };
       }
 
@@ -3871,6 +4122,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (authError) {
         if (authError.message.toLowerCase().includes('already registered')) {
+          const isDeactivatedExisting =
+            (await checkManagerDeactivatedByIdentifier(rawIdentifier)) ||
+            (await checkManagerDeactivatedByIdentifier(cleanPhone)) ||
+            (await checkManagerDeactivatedByIdentifier(email));
+          if (isDeactivatedExisting) {
+            setAuthNotice(DEACTIVATED_MANAGER_MESSAGE);
+            return {
+              success: false,
+              message: DEACTIVATED_MANAGER_MESSAGE,
+            };
+          }
           return {
             success: false,
             message: 'An account with this mobile number or email is already registered. Please sign in.'
@@ -3992,6 +4254,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loginAsManager = async (mobile?: string, password?: string): Promise<{ success: boolean; message: string }> => {
     try {
+      setAuthNotice(null);
       const rawInput = (mobile || '').trim();
       const rawPass = (password || '').trim();
 
@@ -4008,9 +4271,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, message: 'Please enter your password.' };
       }
 
+      // 1. Pre-login enforcement: reject deactivated managers before creating any session
+      if (await checkManagerDeactivatedByIdentifier(rawInput)) {
+        setAuthNotice(DEACTIVATED_MANAGER_MESSAGE);
+        return { success: false, message: DEACTIVATED_MANAGER_MESSAGE };
+      }
+
       const emailCandidates = getAuthEmailCandidates(rawInput);
       let authData: any = null;
       let lastAuthError: any = null;
+      let syncDeactivatedBlocked = false;
 
       // Try Supabase Auth across normalized 10-digit & legacy (+91 / 0) email formats
       for (const candidateEmail of emailCandidates) {
@@ -4024,15 +4294,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           break;
         }
         lastAuthError = res.error;
+        if (String(res.error?.message || '').toLowerCase().includes('banned')) {
+          syncDeactivatedBlocked = true;
+          break;
+        }
       }
 
-      // Fallback: repair unconfirmed email or stale auth hash when matching stored manager credentials
-      if (!authData?.user) {
+      // Fallback: repair unconfirmed email or stale auth hash when matching stored active manager credentials
+      if (!authData?.user && !syncDeactivatedBlocked) {
         const { data: syncRes, error: syncErr } = await supabase.rpc('sync_manager_auth_if_matched', {
           login_phone: rawInput,
           login_password_input: rawPass,
         });
-        if (!syncErr && syncRes?.matched && syncRes?.email) {
+        if (syncRes?.deactivated) {
+          syncDeactivatedBlocked = true;
+        } else if (!syncErr && syncRes?.matched && syncRes?.email) {
           const retryRes = await supabase.auth.signInWithPassword({
             email: syncRes.email,
             password: rawPass,
@@ -4042,14 +4318,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             lastAuthError = null;
           } else {
             lastAuthError = retryRes.error;
+            if (String(retryRes.error?.message || '').toLowerCase().includes('banned')) {
+              syncDeactivatedBlocked = true;
+            }
           }
         }
+      }
+
+      if (syncDeactivatedBlocked || String(lastAuthError?.message || '').toLowerCase().includes('banned')) {
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          // Ignore signOut error
+        }
+        setAuthNotice(DEACTIVATED_MANAGER_MESSAGE);
+        return {
+          success: false,
+          message: DEACTIVATED_MANAGER_MESSAGE,
+        };
       }
 
       if (lastAuthError || !authData?.user) {
         return {
           success: false,
           message: lastAuthError?.message || 'Invalid login credentials. Please check your phone number and password.'
+        };
+      }
+
+      // 2. Post-auth check on circle_managers: if deactivated, revoke session immediately
+      const { data: mgrStatusRow } = await supabase
+        .from('circle_managers')
+        .select('id, phone, status, is_active')
+        .eq('id', authData.user.id)
+        .maybeSingle();
+
+      if (
+        (mgrStatusRow && isManagerRecordDeactivated(mgrStatusRow)) ||
+        isManagerRecordDeactivated({ id: authData.user.id }) ||
+        (await checkManagerDeactivatedByIdentifier(rawInput))
+      ) {
+        await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+        return {
+          success: false,
+          message: DEACTIVATED_MANAGER_MESSAGE,
         };
       }
 
@@ -4069,6 +4380,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // Load manager profile from public.circle_managers
       await loadManagerProfile(authData.user.id, authData.user);
+
+      // Guard in case loadManagerProfile detected deactivation concurrently
+      if (isManagerRecordDeactivated({ id: authData.user.id })) {
+        await forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+        return {
+          success: false,
+          message: DEACTIVATED_MANAGER_MESSAGE,
+        };
+      }
 
       // Update currentManager with their entered password
       setCurrentManager(prev => ({
@@ -4123,11 +4443,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = async () => {
+    setAuthNotice(null);
     localStorage.removeItem('purit_admin_authenticated');
     localStorage.removeItem('purit_manager_subview');
     localStorage.removeItem('purit_admin_subview');
     if (typeof window !== 'undefined') {
       try {
+        Object.keys(localStorage).forEach(k => {
+          if (k.startsWith('sb-')) {
+            localStorage.removeItem(k);
+          }
+        });
         sessionStorage.clear();
       } catch (e) {
         console.warn('sessionStorage clear note:', e);
@@ -5364,13 +5690,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNotifications(prev => [mgrNotif, ...prev]);
   };
 
-  const toggleManagerStatus = (managerId: string) => {
-    setAllManagers(prev => prev.map(m => {
-      if (m.id === managerId) {
-        return { ...m, status: m.status === 'active' ? 'inactive' : 'active' };
+  const toggleManagerStatus = async (managerId: string) => {
+    const targetManager = allManagers.find(m => m.id === managerId);
+    const currentlyDeactivated = targetManager
+      ? isManagerRecordDeactivated(targetManager)
+      : false;
+    const nextStatus: Manager['status'] = currentlyDeactivated ? 'active' : 'deactivated';
+    const nextIsActive = nextStatus === 'active';
+    const nowIso = new Date().toISOString();
+
+    persistLocalManagerStatus(managerId, nextStatus, targetManager?.mobile);
+
+    setAllManagers(prev =>
+      prev.map(m => {
+        if (m.id === managerId) {
+          return {
+            ...m,
+            status: nextStatus,
+            isActive: nextIsActive,
+            deactivatedAt: nextIsActive ? null : nowIso,
+          };
+        }
+        return m;
+      })
+    );
+
+    if (currentManager?.id === managerId && !nextIsActive && role === 'manager') {
+      void forceDeactivatedLogout(DEACTIVATED_MANAGER_MESSAGE);
+    }
+
+    try {
+      const { error: rpcErr } = await supabase.rpc('admin_set_manager_status', {
+        target_manager_id: managerId,
+        new_status: nextStatus,
+      });
+
+      if (rpcErr) {
+        const updatePayload: Record<string, any> = {
+          status: nextStatus,
+          is_active: nextIsActive,
+          deactivated_at: nextIsActive ? null : nowIso,
+        };
+        let { error: directErr } = await supabase
+          .from('circle_managers')
+          .update(updatePayload)
+          .eq('id', managerId);
+
+        if (directErr) {
+          // Graceful fallback if only status or is_active column exists before migration runs
+          if (String(directErr.message || '').includes('deactivated_at')) {
+            delete updatePayload.deactivated_at;
+          }
+          if (String(directErr.message || '').includes('is_active')) {
+            delete updatePayload.is_active;
+          }
+          const retry = await supabase
+            .from('circle_managers')
+            .update(updatePayload)
+            .eq('id', managerId);
+          directErr = retry.error;
+        }
+
+        if (directErr) {
+          console.warn('Could not persist manager status to Supabase:', directErr.message);
+        }
       }
-      return m;
-    }));
+    } catch (err) {
+      console.warn('Error persisting manager status toggle:', err);
+    }
+
+    const auditNotif: NotificationItem = {
+      id: `notif_mgr_status_${Date.now()}`,
+      recipientRole: 'admin',
+      title: nextIsActive ? 'Manager Account Reactivated' : 'Manager Account Deactivated',
+      message: `${targetManager?.name || managerId} (${targetManager?.referralCode || ''}) is now ${nextIsActive ? 'active' : 'deactivated & locked out'}.`,
+      type: nextIsActive ? 'success' : 'warning',
+      timestamp: 'Just now',
+      isRead: false,
+    };
+    setNotifications(prev => [auditNotif, ...prev]);
   };
 
   const updateManagerCommission = (managerId: string, commissionRate: number) => {
@@ -5598,6 +5996,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isAuthenticated,
       isAuthLoading,
       isRewardsReady,
+      authNotice,
+      clearAuthNotice,
       role,
       setRole,
       loginAsManager,

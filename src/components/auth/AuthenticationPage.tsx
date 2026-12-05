@@ -27,7 +27,9 @@ export const AuthenticationPage: React.FC = () => {
     loginAsManager, 
     loginAsAdmin, 
     registerManager, 
-    allManagers
+    allManagers,
+    authNotice,
+    clearAuthNotice,
   } = useApp();
 
   // Exactly 2 options: 'signin' and 'signup'
@@ -112,9 +114,12 @@ export const AuthenticationPage: React.FC = () => {
   // Status/Feedback Messages
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+  const activeBanner = feedback || (authNotice ? { type: 'error' as const, message: authNotice } : null);
+
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    clearAuthNotice();
 
     const cleanPhone = phone.trim().toLowerCase();
     const cleanPass = password.trim().toLowerCase();
@@ -153,6 +158,7 @@ export const AuthenticationPage: React.FC = () => {
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    clearAuthNotice();
 
     if (!name.trim()) {
       setFeedback({ type: 'error', message: 'Please enter your full name.' });
@@ -233,7 +239,7 @@ export const AuthenticationPage: React.FC = () => {
           <div className="flex bg-[#F7F5EF] p-1.5 rounded-2xl border border-[#E2E9E3] mb-6 text-xs font-semibold">
             <button
               type="button"
-              onClick={() => { setActiveTab('signin'); setFeedback(null); }}
+              onClick={() => { setActiveTab('signin'); setFeedback(null); clearAuthNotice(); }}
               className={`flex-1 py-2.5 rounded-xl transition-all font-bold ${
                 activeTab === 'signin' 
                   ? 'bg-[#123C32] text-white shadow-sm' 
@@ -245,7 +251,7 @@ export const AuthenticationPage: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => { setActiveTab('signup'); setFeedback(null); }}
+              onClick={() => { setActiveTab('signup'); setFeedback(null); clearAuthNotice(); }}
               className={`flex-1 py-2.5 rounded-xl transition-all font-bold ${
                 activeTab === 'signup' 
                   ? 'bg-[#123C32] text-white shadow-sm' 
@@ -257,18 +263,18 @@ export const AuthenticationPage: React.FC = () => {
           </div>
 
           {/* Feedback Alert */}
-          {feedback && (
+          {activeBanner && (
             <div className={`p-3.5 rounded-xl mb-5 text-xs flex items-center gap-2.5 ${
-              feedback.type === 'success' 
+              activeBanner.type === 'success' 
                 ? 'bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 font-medium' 
                 : 'bg-[#D9534F]/10 text-[#D9534F] border border-[#D9534F]/30 font-medium'
             }`}>
-              {feedback.type === 'success' ? (
+              {activeBanner.type === 'success' ? (
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-[#21865A]" />
               ) : (
                 <AlertCircle className="w-4 h-4 shrink-0 text-[#D9534F]" />
               )}
-              <span>{feedback.message}</span>
+              <span>{activeBanner.message}</span>
             </div>
           )}
 
