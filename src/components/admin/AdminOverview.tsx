@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, getDownlineReferralBonusStatus } from '../../context/AppContext';
 import { 
   Users, 
   Store, 
@@ -62,27 +62,11 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onToggleSidebar })
     0
   );
 
-  // Direct Referral Bonuses: ₹2,000 (directReferralBonus) per referred manager with >= 1 qualifying order in public.sales
+  // Direct Referral Bonuses: ₹2,000 (directReferralBonus) per referred manager with approved restaurant + >= 1 qualifying order in public.sales
   const qualifiedReferralBonusCount = allManagers.filter(m => {
     const refCode = m.referredByCode?.trim().toUpperCase();
     if (!refCode || refCode === 'ROOT' || refCode === 'ADMIN') return false;
-    if (m.firstOrderBonusClaimed) return true;
-
-    const mgrRestaurants = restaurants.filter(
-      r => r.managerId === m.id && (r.status === 'active' || r.status === 'approved')
-    );
-
-    return salesTransactions.some(
-      tx =>
-        (Number(tx.amount) || 0) > 0 &&
-        (tx.managerId === m.id ||
-          mgrRestaurants.some(
-            r =>
-              r.id === tx.restaurantId ||
-              (r.customerId && r.customerId === tx.restaurantId) ||
-              (r.mappedPurityId && r.mappedPurityId === tx.restaurantId)
-          ))
-    );
+    return getDownlineReferralBonusStatus(m, restaurants, salesTransactions).isCredited;
   }).length;
 
   const totalReferralBonuses = qualifiedReferralBonusCount * (directReferralBonus || 2000);

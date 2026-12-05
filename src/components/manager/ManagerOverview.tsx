@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, getDownlineReferralBonusStatus } from '../../context/AppContext';
 import { 
   Store, 
   Clock, 
@@ -15,8 +15,10 @@ export const ManagerOverview: React.FC = () => {
   const { 
     currentManager, 
     restaurants, 
+    salesTransactions,
     allManagers,
     rewardClaims,
+    directReferralBonus,
     defaultCommissionRate,
     setManagerSubView,
     setIsAddRestaurantModalOpen 
@@ -82,36 +84,20 @@ export const ManagerOverview: React.FC = () => {
   });
 
   const peopleItems = userReferredPeople.map(p => {
-    const mgrAllRestaurants = restaurants.filter(
-      r => r.managerId === p.id || (p.name && r.managerName?.trim().toLowerCase() === p.name.trim().toLowerCase())
-    );
-    const activeCountForMgr = mgrAllRestaurants.filter(
-      r => r.status === 'active' || r.status === 'approved'
-    ).length;
-    const pendingCountForMgr = mgrAllRestaurants.filter(r => r.status === 'pending').length;
-    const approvedCount = Math.max(p.referredRestaurantsCount || 0, activeCountForMgr);
-    const totalSubmitted = Math.max(approvedCount + pendingCountForMgr, p.referredRestaurantsCount || 0);
-
-    let localApproved = false;
-    try {
-      localApproved = localStorage.getItem(`purit_bonus_approved_${p.id}`) === 'true';
-    } catch {
-      localApproved = false;
-    }
-
-    const isBonusApproved =
-      Boolean(p.firstOrderBonusClaimed) ||
-      approvedCount > 0 ||
-      mgrAllRestaurants.some(r => Boolean(r.referralBonusCredited)) ||
-      localApproved;
+    const bonusStatus = getDownlineReferralBonusStatus(p, restaurants, salesTransactions);
+    const { approvedOutlets, pendingCount, totalOutlets, isCredited } = bonusStatus;
+    const bonusText = `₹${(directReferralBonus || 2000).toLocaleString('en-IN')}`;
 
     let statusLabel = 'Awaiting Restaurant Onboarding';
     let statusKind: 'pending' | 'qualified' | 'in_progress' = 'pending';
 
-    if (isBonusApproved) {
-      statusLabel = 'Approved / Credited';
+    if (isCredited) {
+      statusLabel = 'Credited';
       statusKind = 'qualified';
-    } else if (pendingCountForMgr > 0) {
+    } else if (approvedOutlets > 0) {
+      statusLabel = 'Awaiting First Sale';
+      statusKind = 'in_progress';
+    } else if (pendingCount > 0) {
       statusLabel = 'Pending Admin Approval';
       statusKind = 'in_progress';
     } else {
@@ -126,11 +112,11 @@ export const ManagerOverview: React.FC = () => {
       subtext: `Manager Code: ${p.referralCode} • Mobile: ${p.mobile}`,
       status: statusKind,
       statusLabel,
-      hasOnboardedOutlets: totalSubmitted > 0,
-      isBonusApproved,
-      salesText: totalSubmitted > 0 ? `${totalSubmitted} outlet${totalSubmitted > 1 ? 's' : ''} onboarded` : '0 outlets onboarded',
-      pointsText: isBonusApproved ? '+2,000 pts' : '0 pts',
-      rewardCashText: isBonusApproved ? '₹2,000 Direct Bonus' : '₹0',
+      hasOnboardedOutlets: totalOutlets > 0,
+      isBonusApproved: isCredited,
+      salesText: totalOutlets > 0 ? `${totalOutlets} outlet${totalOutlets > 1 ? 's' : ''} onboarded` : '0 outlets onboarded',
+      pointsText: isCredited ? `+${(directReferralBonus || 2000).toLocaleString('en-IN')} pts` : '0 pts',
+      rewardCashText: isCredited ? `${bonusText} Direct Bonus` : '₹0',
       date: p.registeredDate
     };
   });

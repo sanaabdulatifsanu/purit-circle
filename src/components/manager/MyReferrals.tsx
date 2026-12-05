@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, getDownlineReferralBonusStatus } from '../../context/AppContext';
 import { 
   Copy, 
   Check, 
@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 
 export const MyReferrals: React.FC = () => {
-  const { currentManager, allManagers, restaurants, directReferralBonus } = useApp();
+  const { currentManager, allManagers, restaurants, salesTransactions, directReferralBonus } = useApp();
   const [copied, setCopied] = useState(false);
 
   const formattedBonus = `₹${directReferralBonus.toLocaleString('en-IN')}`;
@@ -33,36 +33,13 @@ export const MyReferrals: React.FC = () => {
   };
 
   const getReferralStatus = (mgr: typeof myReferredManagers[number]) => {
-    const mgrRestaurants = restaurants.filter(
-      r =>
-        r.managerId === mgr.id ||
-        (mgr.name && r.managerName?.trim().toLowerCase() === mgr.name.trim().toLowerCase())
-    );
-    const activeCount = mgrRestaurants.filter(
-      r => r.status === 'active' || r.status === 'approved'
-    ).length;
-    const pendingCount = mgrRestaurants.filter(r => r.status === 'pending').length;
-    const approvedOutlets = Math.max(mgr.referredRestaurantsCount || 0, activeCount);
-    const totalOutlets = Math.max(approvedOutlets + pendingCount, mgr.referredRestaurantsCount || 0);
-
-    let localApproved = false;
-    try {
-      localApproved = localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
-    } catch {
-      localApproved = false;
-    }
-
-    const isCredited =
-      Boolean(mgr.firstOrderBonusClaimed) ||
-      approvedOutlets > 0 ||
-      mgrRestaurants.some(r => Boolean(r.referralBonusCredited)) ||
-      localApproved;
-
+    const status = getDownlineReferralBonusStatus(mgr, restaurants, salesTransactions);
     return {
-      totalOutlets,
-      pendingCount,
-      isCredited,
-      earnedBonusText: isCredited ? formattedBonus : '₹0',
+      totalOutlets: status.totalOutlets,
+      approvedOutlets: status.approvedOutlets,
+      pendingCount: status.pendingCount,
+      isCredited: status.isCredited,
+      earnedBonusText: status.isCredited ? formattedBonus : '₹0',
     };
   };
 
@@ -70,28 +47,28 @@ export const MyReferrals: React.FC = () => {
     {
       step: 1,
       title: 'Share Code',
-      subtitle: 'Send your code to a manager',
+      subtitle: 'Send your code to a new manager',
       icon: Share2,
       isRewardStep: false,
     },
     {
       step: 2,
-      title: 'Sign Up & Login',
-      subtitle: 'They register with your code',
+      title: 'Sign Up',
+      subtitle: 'They join using your code',
       icon: UserPlus,
       isRewardStep: false,
     },
     {
       step: 3,
-      title: 'Add Restaurant',
-      subtitle: 'Onboard & get Admin approval',
+      title: 'Add & Sell',
+      subtitle: 'Onboard a restaurant & make first sale',
       icon: Store,
       isRewardStep: false,
     },
     {
       step: 4,
       title: `Earn ${formattedBonus}`,
-      subtitle: 'Bonus credited to wallet',
+      subtitle: 'Bonus credited after first sale',
       icon: Gift,
       isRewardStep: true,
     },
@@ -142,7 +119,7 @@ export const MyReferrals: React.FC = () => {
               Refer &amp; Earn {formattedBonus}
             </h2>
             <p className="text-xs text-[#E2E9E3]/90 leading-snug">
-              Share your code with new managers and earn {formattedBonus} once they sign up and onboard their first restaurant.
+              Share your code with new managers. Earn {formattedBonus} once they sign up, add a restaurant, and complete their first sale.
             </p>
           </div>
 
@@ -170,7 +147,7 @@ export const MyReferrals: React.FC = () => {
               Refer &amp; Earn {formattedBonus}
             </h2>
             <p className="text-xs text-[#E2E9E3]/90 leading-relaxed">
-              Share your code with new managers and earn a one-time {formattedBonus} bonus once they sign up and onboard their first restaurant.
+              Share your code with new managers. Earn {formattedBonus} once they sign up, add a restaurant, and complete their first sale.
             </p>
           </div>
 
@@ -256,7 +233,7 @@ export const MyReferrals: React.FC = () => {
             {/* Mobile Card List (Zero Horizontal Scroll) */}
             <div className="md:hidden divide-y divide-[#E2E9E3]">
               {myReferredManagers.map(mgr => {
-                const { totalOutlets, pendingCount, isCredited, earnedBonusText } = getReferralStatus(mgr);
+                const { totalOutlets, approvedOutlets, pendingCount, isCredited, earnedBonusText } = getReferralStatus(mgr);
 
                 return (
                   <div key={mgr.id} className="p-3.5 space-y-2 text-xs min-w-0">
@@ -279,11 +256,15 @@ export const MyReferrals: React.FC = () => {
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                       <span className="font-medium text-[#202B27]">
                         {totalOutlets} {totalOutlets === 1 ? 'outlet' : 'outlets'}
-                        {!isCredited && pendingCount > 0 ? ' (pending)' : ''}
+                        {!isCredited && approvedOutlets === 0 && pendingCount > 0 ? ' (pending)' : ''}
                       </span>
                       {isCredited ? (
                         <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[10px]">
-                          <CheckCircle2 className="w-3 h-3" /> Approved / Credited
+                          <CheckCircle2 className="w-3 h-3" /> Credited
+                        </span>
+                      ) : approvedOutlets > 0 ? (
+                        <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[10px]">
+                          <Clock className="w-3 h-3" /> Awaiting First Sale
                         </span>
                       ) : pendingCount > 0 ? (
                         <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[10px]">
@@ -315,7 +296,7 @@ export const MyReferrals: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-[#E2E9E3]">
                   {myReferredManagers.map(mgr => {
-                    const { totalOutlets, pendingCount, isCredited, earnedBonusText } = getReferralStatus(mgr);
+                    const { totalOutlets, approvedOutlets, pendingCount, isCredited, earnedBonusText } = getReferralStatus(mgr);
 
                     return (
                       <tr key={mgr.id} className="hover:bg-[#F7F5EF] transition-colors">
@@ -334,7 +315,7 @@ export const MyReferrals: React.FC = () => {
 
                         <td className="py-3 px-4 font-medium text-[#202B27]">
                           {totalOutlets} {totalOutlets === 1 ? 'outlet' : 'outlets'}
-                          {!isCredited && pendingCount > 0 ? (
+                          {!isCredited && approvedOutlets === 0 && pendingCount > 0 ? (
                             <span className="text-[10px] text-[#D99A32] ml-1">(pending)</span>
                           ) : null}
                         </td>
@@ -350,7 +331,11 @@ export const MyReferrals: React.FC = () => {
                         <td className="py-3 px-4 text-center">
                           {isCredited ? (
                             <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Approved / Credited
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Credited
+                            </span>
+                          ) : approvedOutlets > 0 ? (
+                            <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[11px]">
+                              <Clock className="w-3.5 h-3.5" /> Awaiting First Sale
                             </span>
                           ) : pendingCount > 0 ? (
                             <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[11px]">

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useApp, resolveReferrerInfo, isInitialSystemReferralCode } from '../../context/AppContext';
+import { useApp, resolveReferrerInfo, isInitialSystemReferralCode, getDownlineReferralBonusStatus } from '../../context/AppContext';
 import { 
   Search, 
   Filter, 
@@ -28,7 +28,7 @@ interface AdminReferralManagementProps {
 export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = ({
   onSelectProfileManagerId
 }) => {
-  const { allManagers, restaurants, approveReferralBonus } = useApp();
+  const { allManagers, restaurants, salesTransactions, approveReferralBonus } = useApp();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
@@ -192,13 +192,10 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
             {filteredGroups.map(group =>
               group.referredManagers.map(mgr => {
                 const outlets = getOutletsForManager(mgr.id, mgr.name);
-                const activeOutlets = outlets.filter(o => o.status === 'active' || o.status === 'approved');
-                const hasApprovedOutlets = activeOutlets.length > 0 || (mgr.referredRestaurantsCount > 0);
-                const isBonusApproved =
-                  Boolean(mgr.firstOrderBonusClaimed) ||
-                  hasApprovedOutlets ||
-                  outlets.some(o => Boolean(o.referralBonusCredited)) ||
-                  localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+                const bonusStatus = getDownlineReferralBonusStatus(mgr, restaurants, salesTransactions);
+                const hasApprovedOutlets = bonusStatus.approvedOutlets > 0;
+                const hasFirstSale = bonusStatus.hasFirstSale;
+                const isBonusApproved = bonusStatus.alreadyPersistedCredited;
 
                 return (
                   <div key={mgr.id} className="p-3.5 space-y-2 text-xs min-w-0">
@@ -226,9 +223,9 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
 
                       {isBonusApproved ? (
                         <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[10px]">
-                          <CheckCircle2 className="w-3 h-3" /> ₹2,000 Approved
+                          <CheckCircle2 className="w-3 h-3" /> ₹2,000 Credited
                         </span>
-                      ) : hasApprovedOutlets ? (
+                      ) : hasFirstSale ? (
                         <button
                           type="button"
                           onClick={() => handleApprove(mgr.id, mgr.name, group.referrerCode, group.referrerManagerId)}
@@ -236,6 +233,8 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                         >
                           <Check className="w-3 h-3" /> Approve ₹2,000
                         </button>
+                      ) : hasApprovedOutlets ? (
+                        <span className="text-[10px] text-[#D99A32] font-semibold">Awaiting First Sale</span>
                       ) : (
                         <span className="text-[10px] text-[#78847D] italic">Awaiting Outlets</span>
                       )}
@@ -262,13 +261,10 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                 {filteredGroups.map(group => (
                   group.referredManagers.map((mgr, idx) => {
                     const outlets = getOutletsForManager(mgr.id, mgr.name);
-                    const activeOutlets = outlets.filter(o => o.status === 'active' || o.status === 'approved');
-                    const hasApprovedOutlets = activeOutlets.length > 0 || (mgr.referredRestaurantsCount > 0);
-                    const isBonusApproved =
-                      Boolean(mgr.firstOrderBonusClaimed) ||
-                      hasApprovedOutlets ||
-                      outlets.some(o => Boolean(o.referralBonusCredited)) ||
-                      localStorage.getItem(`purit_bonus_approved_${mgr.id}`) === 'true';
+                    const bonusStatus = getDownlineReferralBonusStatus(mgr, restaurants, salesTransactions);
+                    const hasApprovedOutlets = bonusStatus.approvedOutlets > 0;
+                    const hasFirstSale = bonusStatus.hasFirstSale;
+                    const isBonusApproved = bonusStatus.alreadyPersistedCredited;
                     const isFirst = idx === 0;
 
                     return (
@@ -342,9 +338,9 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                         <td className="py-3.5 px-4 align-top text-center">
                           {isBonusApproved ? (
                             <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full font-bold text-[11px]">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Approved
+                              <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Credited
                             </span>
-                          ) : hasApprovedOutlets ? (
+                          ) : hasFirstSale ? (
                             <button
                               type="button"
                               onClick={() => handleApprove(mgr.id, mgr.name, group.referrerCode, group.referrerManagerId)}
@@ -352,6 +348,10 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                             >
                               <Check className="w-3 h-3" /> Approve ₹2,000
                             </button>
+                          ) : hasApprovedOutlets ? (
+                            <span className="text-[11px] text-[#D99A32] font-semibold">
+                              Awaiting First Sale
+                            </span>
                           ) : (
                             <span className="text-[11px] text-[#78847D] italic">
                               Awaiting Outlets

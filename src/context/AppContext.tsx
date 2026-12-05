@@ -195,6 +195,77 @@ export const resolveReferrerInfo = (
   };
 };
 
+export interface DownlineReferralBonusStatus {
+  mgrRestaurants: RestaurantReferral[];
+  approvedRestaurants: RestaurantReferral[];
+  pendingCount: number;
+  approvedOutlets: number;
+  totalOutlets: number;
+  hasFirstSale: boolean;
+  alreadyPersistedCredited: boolean;
+  isCredited: boolean;
+  firstSaleRestaurant?: RestaurantReferral;
+}
+
+export const getDownlineReferralBonusStatus = (
+  downlineMgr: Manager,
+  restaurantsList: RestaurantReferral[],
+  transactionsList: SalesTransaction[] = []
+): DownlineReferralBonusStatus => {
+  const mgrRestaurants = restaurantsList.filter(
+    r =>
+      r.managerId === downlineMgr.id ||
+      (downlineMgr.name &&
+        r.managerName?.trim().toLowerCase() === downlineMgr.name.trim().toLowerCase())
+  );
+  const approvedRestaurants = mgrRestaurants.filter(
+    r => r.status === 'active' || r.status === 'approved'
+  );
+  const pendingCount = mgrRestaurants.filter(r => r.status === 'pending').length;
+  const approvedOutlets = Math.max(downlineMgr.referredRestaurantsCount || 0, approvedRestaurants.length);
+  const totalOutlets = Math.max(approvedOutlets + pendingCount, downlineMgr.referredRestaurantsCount || 0);
+
+  const firstSaleRestaurant = approvedRestaurants.find(
+    r =>
+      (Number(r.totalOrders) || 0) > 0 ||
+      (Number(r.totalSales) || 0) > 0 ||
+      transactionsList.some(
+        tx =>
+          (Number(tx.amount) || 0) > 0 &&
+          (r.id === tx.restaurantId ||
+            (r.customerId && r.customerId === tx.restaurantId) ||
+            (r.mappedPurityId && r.mappedPurityId === tx.restaurantId))
+      )
+  );
+  const hasFirstSale = Boolean(firstSaleRestaurant);
+
+  let localApproved = false;
+  try {
+    localApproved =
+      typeof window !== 'undefined' &&
+      localStorage.getItem(`purit_bonus_approved_${downlineMgr.id}`) === 'true';
+  } catch {
+    localApproved = false;
+  }
+
+  const alreadyPersistedCredited =
+    Boolean(downlineMgr.firstOrderBonusClaimed) ||
+    mgrRestaurants.some(r => Boolean(r.referralBonusCredited)) ||
+    localApproved;
+
+  return {
+    mgrRestaurants,
+    approvedRestaurants,
+    pendingCount,
+    approvedOutlets,
+    totalOutlets,
+    hasFirstSale,
+    alreadyPersistedCredited,
+    isCredited: alreadyPersistedCredited || hasFirstSale,
+    firstSaleRestaurant,
+  };
+};
+
 // Normalize phone numbers consistently (+91 / 0 / spaces -> 10-digit Indian mobile when applicable)
 export const normalizePhoneNumber = (identifier: string): string => {
   const digits = identifier.trim().replace(/\D/g, '');
@@ -406,6 +477,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const productCommissionsRef = useRef<ProductCommission[]>(productCommissions);
   const defaultCommissionRateRef = useRef<number>(defaultCommissionRate);
   const salesTransactionsRef = useRef<SalesTransaction[]>(salesTransactions);
+  const referralBonusSyncInFlightRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     productCommissionsRef.current = productCommissions;
@@ -1065,7 +1137,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           prev,
           allManagers,
           restaurants,
-          directReferralBonus || 2000
+          directReferralBonus || 2000,
+          nextTransactions
         )
       );
       const combinedRewards = Math.round(gross) + bonusEarned;
@@ -1549,14 +1622,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               downlineManagerId: match.managerId,
               verificationData: refreshedVData,
               title: 'Forwarded Referral Verification Request',
-              message: `${match.referrerManagerName || 'Referring Manager'} verified and forwarded ${match.managerName}'s restaurant "${match.restaurantName}" (${match.mobile || 'No phone'}) for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`,
+              message: `${match.referrerManagerName || 'Referring Manager'} verified and forwarded ${match.managerName}'s restaurant "${match.restaurantName}" (${match.mobile || 'No phone'}) for approval (₹${bonusAmt.toLocaleString('en-IN')} bonus unlocks after first sale).`,
               timestamp: 'Forwarded to Admin',
             };
           }
           return {
             ...n,
             message: match.forwardedByReferrer
-              ? `${match.referrerManagerName || 'Referring Manager'} verified and forwarded ${match.managerName}'s restaurant "${match.restaurantName}" (${match.mobile || 'No phone'}) for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`
+              ? `${match.referrerManagerName || 'Referring Manager'} verified and forwarded ${match.managerName}'s restaurant "${match.restaurantName}" (${match.mobile || 'No phone'}) for approval (₹${bonusAmt.toLocaleString('en-IN')} bonus unlocks after first sale).`
               : `${match.managerName} submitted "${match.restaurantName}" (${match.mobile || 'No phone'}). Requires Admin approval.`,
             verificationData: refreshedVData,
           };
@@ -1601,7 +1674,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             kind: 'verification',
             title: isForwarded ? 'Forwarded Referral Verification Request' : 'Restaurant Verification Request',
             message: isForwarded
-              ? `${r.referrerManagerName || 'Referring Manager'} verified and forwarded ${r.managerName}'s restaurant "${r.restaurantName}" (${r.mobile || 'No phone'}) for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`
+              ? `${r.referrerManagerName || 'Referring Manager'} verified and forwarded ${r.managerName}'s restaurant "${r.restaurantName}" (${r.mobile || 'No phone'}) for approval (₹${bonusAmt.toLocaleString('en-IN')} bonus unlocks after first sale).`
               : `${r.managerName} submitted "${r.restaurantName}" (${r.mobile || 'No phone'}). Requires Admin approval.`,
             type: 'warning',
             timestamp: isForwarded ? 'Forwarded to Admin' : 'Pending Verification',
@@ -1774,30 +1847,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isReferredManagerBonusQualified = (
     downlineMgr: Manager,
-    restaurantsList: RestaurantReferral[]
+    restaurantsList: RestaurantReferral[],
+    transactionsList: SalesTransaction[] = salesTransactionsRef.current
   ): boolean => {
-    if (downlineMgr.firstOrderBonusClaimed) return true;
-    try {
-      if (localStorage.getItem(`purit_bonus_approved_${downlineMgr.id}`) === 'true') {
-        return true;
-      }
-    } catch {
-      // Ignore storage read error
-    }
-    return restaurantsList.some(
-      r =>
-        (r.managerId === downlineMgr.id ||
-          (downlineMgr.name &&
-            r.managerName?.trim().toLowerCase() === downlineMgr.name.trim().toLowerCase())) &&
-        (r.status === 'active' || r.status === 'approved' || Boolean(r.referralBonusCredited))
-    );
+    return getDownlineReferralBonusStatus(downlineMgr, restaurantsList, transactionsList).isCredited;
   };
 
   const computeEarnedReferralBonusFromDownlines = (
     referrer: Manager,
     managersList: Manager[],
     restaurantsList: RestaurantReferral[],
-    perReferralBonus: number
+    perReferralBonus: number,
+    transactionsList: SalesTransaction[] = salesTransactionsRef.current
   ): number => {
     const cleanRefCode = referrer.referralCode?.trim().toUpperCase();
     if (!cleanRefCode || perReferralBonus <= 0) return 0;
@@ -1806,12 +1867,91 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     managersList.forEach(m => {
       if (!m?.id || m.id === referrer.id) return;
       if (m.referredByCode?.trim().toUpperCase() !== cleanRefCode) return;
-      if (isReferredManagerBonusQualified(m, restaurantsList)) {
+      if (isReferredManagerBonusQualified(m, restaurantsList, transactionsList)) {
         qualifiedIds.add(m.id);
       }
     });
 
     return qualifiedIds.size * perReferralBonus;
+  };
+
+  // Persist one-time ₹2,000 bonus in Supabase when Admin syncs a first sale on a referred manager's approved restaurant
+  const syncQualifiedReferralBonusesToDb = async (
+    restaurantsList: RestaurantReferral[],
+    transactionsList: SalesTransaction[],
+    managersList: Manager[]
+  ) => {
+    const isAdminLocal =
+      typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true';
+    if (!isAdminLocal) return;
+
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (sessionData?.session?.user?.email !== 'admin_sys_circle@puritcircle.com') return;
+
+    const bonusAmount = directReferralBonus || 2000;
+
+    for (const downlineMgr of managersList) {
+      const refCode = downlineMgr.referredByCode?.trim().toUpperCase();
+      if (!refCode || isInitialSystemReferralCode(refCode)) continue;
+
+      const status = getDownlineReferralBonusStatus(downlineMgr, restaurantsList, transactionsList);
+      if (!status.hasFirstSale || status.alreadyPersistedCredited) continue;
+      if (referralBonusSyncInFlightRef.current.has(downlineMgr.id)) continue;
+
+      const uplineMgr = managersList.find(
+        m => m.id !== downlineMgr.id && m.referralCode?.trim().toUpperCase() === refCode
+      );
+      const targetRest = status.firstSaleRestaurant;
+      if (!uplineMgr || !targetRest) continue;
+
+      referralBonusSyncInFlightRef.current.add(downlineMgr.id);
+      try {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('admin_credit_referral_bonus', {
+          target_request_id: targetRest.id,
+          target_upline_id: uplineMgr.id,
+          target_downline_id: downlineMgr.id,
+          bonus_amount: bonusAmount,
+          restaurant_name: targetRest.restaurantName,
+          downline_name: downlineMgr.name,
+        });
+
+        if (!rpcErr && rpcRes?.credited === true) {
+          localStorage.setItem(`purit_bonus_approved_${downlineMgr.id}`, 'true');
+          setAllManagers(prev =>
+            prev.map(m => {
+              if (m.id === downlineMgr.id) return { ...m, firstOrderBonusClaimed: true };
+              if (m.id === uplineMgr.id) {
+                return {
+                  ...m,
+                  referralBonusEarned: Math.max(
+                    Number(m.referralBonusEarned) || 0,
+                    computeEarnedReferralBonusFromDownlines(
+                      m,
+                      prev,
+                      restaurantsList,
+                      bonusAmount,
+                      transactionsList
+                    )
+                  ),
+                };
+              }
+              return m;
+            })
+          );
+          setRestaurants(prev =>
+            prev.map(r =>
+              r.id === targetRest.id
+                ? { ...r, referralBonusCredited: true, referralBonusAmount: bonusAmount }
+                : r
+            )
+          );
+        }
+      } catch (err) {
+        console.warn('Auto-sync referral bonus after first sale skipped:', err);
+      } finally {
+        referralBonusSyncInFlightRef.current.delete(downlineMgr.id);
+      }
+    }
   };
 
   const syncManagersWithLiveSales = (
@@ -1827,7 +1967,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const lookupList = managersOverride && managersOverride.length > 0 ? managersOverride : prev;
       return prev.map(m => {
         if (scopedManagerId && m.id !== scopedManagerId) {
-          const isQualifiedDownline = isReferredManagerBonusQualified(m, restaurantsList);
+          const isQualifiedDownline = isReferredManagerBonusQualified(
+            m,
+            restaurantsList,
+            transactionsList
+          );
           return isQualifiedDownline && !m.firstOrderBonusClaimed
             ? { ...m, firstOrderBonusClaimed: true }
             : m;
@@ -1837,7 +1981,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           m,
           lookupList,
           restaurantsList,
-          perReferralBonus
+          perReferralBonus,
+          transactionsList
         );
         return {
           ...stats,
@@ -1854,16 +1999,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!prev?.id) return prev;
       if (scopedManagerId && prev.id !== scopedManagerId) return prev;
       const stats = computeManagerLiveStats(prev, restaurantsList, transactionsList, rewardClaims);
-      const onboardingBonusTotal = computeEarnedReferralBonusFromDownlines(
+      const firstSaleBonusTotal = computeEarnedReferralBonusFromDownlines(
         prev,
         combinedMgrSource,
         restaurantsList,
-        perReferralBonus
+        perReferralBonus,
+        transactionsList
       );
       const bonusEarned = Math.max(
         Number(prev.referralBonusEarned) || 0,
         txBonusTotal,
-        onboardingBonusTotal
+        firstSaleBonusTotal
       );
       const redeemedTotal = rewardClaims
         .filter(
@@ -1945,8 +2091,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       setRestaurants(restaurantsWithSales);
       setSalesTransactions(transactions);
-      syncManagersWithLiveSales(restaurantsWithSales, transactions);
+      syncManagersWithLiveSales(restaurantsWithSales, transactions, undefined, managersSource);
       syncPendingVerificationNotifications(restaurantsWithSales);
+      void syncQualifiedReferralBonusesToDb(restaurantsWithSales, transactions, managersSource);
     } catch (err) {
       console.error('Exception fetching all restaurants:', err);
     }
@@ -2040,7 +2187,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
 
       setSalesTransactions(prev => {
-        const others = prev.filter(tx => tx.managerId !== managerId);
+        const txIds = new Set(transactions.map(t => t.id));
+        const others = prev.filter(tx => tx.managerId !== managerId && !txIds.has(tx.id));
         const combined = [...transactions, ...others];
         combined.sort((a, b) => {
           const timeA = Date.parse(a.createdAt || a.date) || 0;
@@ -2104,19 +2252,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (!prev?.id || prev.referralCode?.trim().toUpperCase() !== referralCode.trim().toUpperCase()) {
             return prev;
           }
-          const onboardingBonusTotal = computeEarnedReferralBonusFromDownlines(
+          const firstSaleBonusTotal = computeEarnedReferralBonusFromDownlines(
             prev,
             mapped,
             restaurants,
-            directReferralBonus || 2000
+            directReferralBonus || 2000,
+            salesTransactionsRef.current
           );
-          if (onboardingBonusTotal <= (Number(prev.referralBonusEarned) || 0)) {
+          if (firstSaleBonusTotal <= (Number(prev.referralBonusEarned) || 0)) {
             return prev;
           }
-          const delta = onboardingBonusTotal - (Number(prev.referralBonusEarned) || 0);
+          const delta = firstSaleBonusTotal - (Number(prev.referralBonusEarned) || 0);
           return {
             ...prev,
-            referralBonusEarned: onboardingBonusTotal,
+            referralBonusEarned: firstSaleBonusTotal,
             walletBalance: prev.walletBalance + delta,
             totalRewardsEarned: prev.totalRewardsEarned + delta,
           };
@@ -2525,7 +2674,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           mgr,
           baseMapped,
           restaurantsWithSales,
-          perReferralBonus
+          perReferralBonus,
+          transactions
         );
         return {
           ...mgr,
@@ -2541,6 +2691,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       setAllManagers(mapped);
+      void syncQualifiedReferralBonusesToDb(restaurantsWithSales, transactions, mapped);
 
       if (currentManager?.id) {
         const matchedSelf = mapped.find(m => m.id === currentManager.id);
@@ -3210,7 +3361,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               referrerManagerName: currentManager.name,
               referrerReferralCode: currentManager.referralCode,
               title: 'Forwarded Referral Verification Request',
-              message: `${currentManager.name} verified and forwarded ${target?.managerName || 'referred manager'}'s restaurant "${target?.restaurantName || 'Restaurant'}" for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`,
+              message: `${currentManager.name} verified and forwarded ${target?.managerName || 'referred manager'}'s restaurant "${target?.restaurantName || 'Restaurant'}" for approval (₹${bonusAmt.toLocaleString('en-IN')} bonus unlocks after first sale).`,
               timestamp: 'Forwarded Just Now',
             };
           }
@@ -3223,7 +3374,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             recipientRole: 'admin',
             kind: 'verification',
             title: 'Forwarded Referral Verification Request',
-            message: `${currentManager.name} verified and forwarded ${target.managerName}'s restaurant "${target.restaurantName}" (${target.mobile || 'No phone'}) for approval & ₹${bonusAmt.toLocaleString('en-IN')} referral payout.`,
+            message: `${currentManager.name} verified and forwarded ${target.managerName}'s restaurant "${target.restaurantName}" (${target.mobile || 'No phone'}) for approval (₹${bonusAmt.toLocaleString('en-IN')} bonus unlocks after first sale).`,
             type: 'warning',
             timestamp: 'Forwarded Just Now',
             isRead: false,
@@ -3845,7 +3996,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setNotifications(prev => [mgrNotif, ...prev]);
 
-    // Step 3: Credit one-time referral bonus (e.g. ₹2,000) strictly to exact referring Manager A upon first approved restaurant
+    // Step 3: Credit one-time referral bonus (e.g. ₹2,000) to referring Manager A ONLY if this approved restaurant already has a recorded sale
+    // Otherwise, bonus stays pending ("Awaiting First Sale") until the first Purit ERP sale is recorded.
     let downlineManager = allManagers.find(m => m.id === managerId);
     if (!downlineManager && managerId) {
       const { data: downlineRow } = await supabase
@@ -3902,20 +4054,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const bonusAmount = directReferralBonus || 2000;
-    const hasPriorApprovedOutlet = restaurants.some(
-      r =>
-        r.id !== id &&
-        r.managerId === managerId &&
-        (r.status === 'active' || r.status === 'approved' || Boolean(r.referralBonusCredited))
+    const hasPriorCreditedOutlet = restaurants.some(
+      r => r.managerId === managerId && Boolean(r.referralBonusCredited)
     );
     const alreadyCredited =
       Boolean(target?.referralBonusCredited) ||
       Boolean(downlineManager?.firstOrderBonusClaimed) ||
-      hasPriorApprovedOutlet ||
+      hasPriorCreditedOutlet ||
       localStorage.getItem(`purit_bonus_approved_${managerId}`) === 'true';
 
+    let hasRecordedFirstSale =
+      actualSales > 0 ||
+      salesTransactions.some(
+        tx =>
+          (Number(tx.amount) || 0) > 0 &&
+          (tx.restaurantId === id ||
+            tx.restaurantId === customerId ||
+            tx.restaurantId === finalMappedId)
+      );
+
+    if (!hasRecordedFirstSale && !alreadyCredited) {
+      const candidateCustomerIds = Array.from(
+        new Set([id, customerId, finalMappedId].filter(Boolean))
+      );
+      if (candidateCustomerIds.length > 0) {
+        const { data: existingSales } = await supabase
+          .from('sales')
+          .select('*')
+          .in('customerId', candidateCustomerIds);
+        hasRecordedFirstSale = Boolean(
+          existingSales?.some(
+            (s: any) =>
+              (Number(s.totalAmount ?? s.total ?? s.grandTotal ?? s.netTotal ?? s.amount ?? 0) || 0) > 0
+          )
+        );
+      }
+    }
+
     let bonusCreditedNow = false;
-    if (uplineManager && uplineManager.id !== managerId && !alreadyCredited) {
+    if (
+      uplineManager &&
+      uplineManager.id !== managerId &&
+      !alreadyCredited &&
+      hasRecordedFirstSale
+    ) {
       try {
         const { data: rpcRes, error: rpcErr } = await supabase.rpc('admin_credit_referral_bonus', {
           target_request_id: id,
@@ -4115,40 +4297,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
-  // Admin approves ₹2,000 direct referral bonus for an onboarded restaurant
+  // Admin approves ₹2,000 direct referral bonus once an approved restaurant completes its first sale
   const approveReferralBonus = (
-    downlineManagerId: string, 
-    downlineName?: string, 
-    uplineCode?: string, 
+    downlineManagerId: string,
+    downlineName?: string,
+    uplineCode?: string,
     uplineManagerId?: string
   ) => {
+    const downlineMgr = allManagers.find(m => m.id === downlineManagerId);
+    const status = downlineMgr
+      ? getDownlineReferralBonusStatus(downlineMgr, restaurants, salesTransactions)
+      : null;
+
+    // Prevent duplicate payouts and ensure restaurant is approved with at least one recorded sale
+    const alreadyCredited =
+      Boolean(downlineMgr?.firstOrderBonusClaimed) ||
+      Boolean(status?.alreadyPersistedCredited) ||
+      localStorage.getItem(`purit_bonus_approved_${downlineManagerId}`) === 'true' ||
+      walletTransactions.some(
+        tx => tx.category === 'DIRECT_REFERRAL_BONUS' && tx.referenceId === downlineManagerId
+      );
+
+    if (alreadyCredited) return;
+    if (status && !status.hasFirstSale) return;
+
     // 1. Mark in localStorage so it persists
     localStorage.setItem(`purit_bonus_approved_${downlineManagerId}`, 'true');
 
     // 2. Find upline manager
-    const upline = allManagers.find(m => 
-      (uplineManagerId && m.id === uplineManagerId) || 
-      (uplineCode && m.referralCode?.toUpperCase() === uplineCode.toUpperCase())
+    const upline = allManagers.find(
+      m =>
+        (uplineManagerId && m.id === uplineManagerId) ||
+        (uplineCode && m.referralCode?.toUpperCase() === uplineCode.toUpperCase())
     );
 
-    const bonusAmount = 2000;
+    const bonusAmount = directReferralBonus || 2000;
+    const targetRest = status?.firstSaleRestaurant;
 
     if (upline) {
-      setAllManagers(prev => prev.map(m => {
-        if (m.id === upline.id) {
-          return {
-            ...m,
-            walletBalance: m.walletBalance + bonusAmount,
-            totalRewardsEarned: m.totalRewardsEarned + bonusAmount,
-          };
-        }
-        return m;
-      }));
+      if (targetRest) {
+        void supabase.rpc('admin_credit_referral_bonus', {
+          target_request_id: targetRest.id,
+          target_upline_id: upline.id,
+          target_downline_id: downlineManagerId,
+          bonus_amount: bonusAmount,
+          restaurant_name: targetRest.restaurantName,
+          downline_name: downlineName || downlineMgr?.name || 'Manager',
+        });
+      }
+
+      setAllManagers(prev =>
+        prev.map(m => {
+          if (m.id === downlineManagerId) {
+            return { ...m, firstOrderBonusClaimed: true };
+          }
+          if (m.id === upline.id) {
+            return {
+              ...m,
+              referralBonusEarned: (m.referralBonusEarned || 0) + bonusAmount,
+              walletBalance: m.walletBalance + bonusAmount,
+              totalRewardsEarned: m.totalRewardsEarned + bonusAmount,
+            };
+          }
+          return m;
+        })
+      );
 
       setCurrentManager(prev => {
         if (prev.id === upline.id || prev.referralCode?.toUpperCase() === upline.referralCode?.toUpperCase()) {
           return {
             ...prev,
+            referralBonusEarned: (prev.referralBonusEarned || 0) + bonusAmount,
             walletBalance: prev.walletBalance + bonusAmount,
             totalRewardsEarned: prev.totalRewardsEarned + bonusAmount,
           };
@@ -4158,12 +4377,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // Add wallet transaction
       const newWalletTx: WalletTransaction = {
-        id: `WLT-REF-${Date.now()}`,
+        id: `WLT-REF-${downlineManagerId}-${Date.now()}`,
         date: new Date().toISOString().split('T')[0],
         type: 'CREDIT',
         category: 'DIRECT_REFERRAL_BONUS',
         amount: bonusAmount,
-        description: `₹2,000 direct referral bonus for onboarding manager ${downlineName || ''}`.trim(),
+        description: `₹${bonusAmount.toLocaleString('en-IN')} direct referral bonus for ${downlineName || downlineMgr?.name || 'referred manager'}'s first restaurant sale`,
         referenceId: downlineManagerId,
         balanceAfter: upline.walletBalance + bonusAmount,
         status: 'completed',
@@ -4173,16 +4392,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Send notification to upline manager
       setNotifications(prev => [
         {
-          id: `notif_bonus_approved_${Date.now()}`,
+          id: `notif_bonus_approved_${downlineManagerId}_${Date.now()}`,
           recipientRole: 'manager',
           managerId: upline.id,
-          title: 'Direct Referral Bonus Approved! (+₹2,000)',
-          message: `Admin approved your ₹2,000 direct referral reward for onboarding manager ${downlineName || 'partner'}. Funds have been credited to your rewards wallet.`,
+          title: `Direct Referral Bonus Credited! (+₹${bonusAmount.toLocaleString('en-IN')})`,
+          message: `₹${bonusAmount.toLocaleString('en-IN')} direct referral reward for ${downlineName || 'partner'}'s first restaurant sale has been credited to your rewards wallet.`,
           type: 'success',
           timestamp: 'Just now',
           isRead: false,
         },
-        ...prev
+        ...prev,
       ]);
     }
   };
