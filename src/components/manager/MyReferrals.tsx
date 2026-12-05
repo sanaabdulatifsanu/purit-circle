@@ -19,6 +19,7 @@ export const MyReferrals: React.FC = () => {
   const myReferredManagers = getDirectlyReferredManagers(allManagers, currentManager);
 
   const handleCopy = () => {
+    if (!currentManager.referralCode) return;
     navigator.clipboard.writeText(currentManager.referralCode);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -54,7 +55,7 @@ export const MyReferrals: React.FC = () => {
 
           <div className="flex items-center justify-between gap-2 bg-[#123C32]/70 border border-[#D5AE62]/40 rounded-full pl-4 pr-1.5 py-1.5">
             <span className="font-mono text-base font-black text-[#D5AE62] tracking-widest">
-              {currentManager.referralCode}
+              {currentManager.referralCode || '—'}
             </span>
             <button
               onClick={handleCopy}
@@ -85,7 +86,7 @@ export const MyReferrals: React.FC = () => {
               Unique Code
             </span>
             <div className="font-mono text-3xl font-black text-[#D5AE62] tracking-widest px-4 py-1 bg-[#123C32]/70 rounded-xl border border-[#D5AE62]/40">
-              {currentManager.referralCode}
+              {currentManager.referralCode || '—'}
             </div>
 
             <button

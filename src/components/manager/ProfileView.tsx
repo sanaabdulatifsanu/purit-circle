@@ -70,7 +70,7 @@ export const ProfileView: React.FC = () => {
               <Badge status={currentManager.status} size="sm" />
             </div>
             <p className="text-xs text-[#78847D] mt-0.5">
-              Your Code: <span className="font-mono font-bold text-[#D5AE62]">{currentManager.referralCode}</span>
+              Your Code: <span className="font-mono font-bold text-[#D5AE62]">{currentManager.referralCode || '—'}</span>
             </p>
           </div>
         </div>

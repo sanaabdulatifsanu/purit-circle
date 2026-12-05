@@ -4241,7 +4241,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const email = formatAuthEmail(cleanPhone);
       const password = (data.password || 'password123').trim();
-      const newReferralCode = await generateUniqueReferralCode();
 
       pendingSignupPhoneRef.current = cleanPhone;
 
@@ -4253,7 +4252,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             data: {
               name: data.name.trim(),
               phone: cleanPhone,
-              referral_code: newReferralCode,
               referred_by: validReferrerCode,
               signup_password: password,
             },
@@ -4356,17 +4354,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         localStorage.setItem(`purit_manager_password_${authUserId}`, password);
         localStorage.setItem(`purit_manager_password_${cleanPhone}`, password);
-        localStorage.setItem(`purit_manager_password_${newReferralCode}`, password);
       } catch (e) {
         console.warn('Could not save password locally:', e);
       }
 
-      // 2. Insert into public.circle_managers with exact schema + optional referred_by_id:
+      // 2. Insert into public.circle_managers letting the PostgreSQL sequence trigger assign referral_code
       const insertPayload: Record<string, any> = {
         id: authUserId,
         name: data.name.trim(),
         phone: cleanPhone,
-        referral_code: newReferralCode,
         referred_by: validReferrerCode,
         wallet_balance: 0,
         first_order_bonus_claimed: false,
@@ -4375,32 +4371,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         insertPayload.referred_by_id = validReferrerId;
       }
 
-      let { error: profileError } = await supabase
+      let insertRes = await supabase
         .from('circle_managers')
-        .insert(insertPayload);
+        .insert(insertPayload)
+        .select('*')
+        .single();
 
-      if (profileError && String(profileError.message || '').includes('referred_by_id')) {
+      if (insertRes.error && String(insertRes.error.message || '').includes('referred_by_id')) {
         delete insertPayload.referred_by_id;
-        const retryInsert = await supabase.from('circle_managers').insert(insertPayload);
-        profileError = retryInsert.error;
+        insertRes = await supabase
+          .from('circle_managers')
+          .insert(insertPayload)
+          .select('*')
+          .single();
       }
 
-      if (profileError) {
-        console.warn('Profile insert note:', profileError.message);
+      // Fallback only if remote DB has not yet applied the BEFORE INSERT sequence trigger and enforces NOT NULL on referral_code
+      if (
+        insertRes.error &&
+        (String(insertRes.error.code || '') === '23502' ||
+          String(insertRes.error.message || '').toLowerCase().includes('referral_code'))
+      ) {
+        insertPayload.referral_code = await generateUniqueReferralCode();
+        insertRes = await supabase
+          .from('circle_managers')
+          .insert(insertPayload)
+          .select('*')
+          .single();
+      }
+
+      if (insertRes.error) {
+        console.warn('Profile insert note:', insertRes.error.message);
+        return {
+          success: false,
+          message: insertRes.error.message || 'Failed to create manager profile.',
+        };
+      }
+
+      let assignedReferralCode = String(insertRes.data?.referral_code || '').trim();
+      if (!assignedReferralCode) {
+        const { data: refreshedRow } = await supabase
+          .from('circle_managers')
+          .select('referral_code')
+          .eq('id', authUserId)
+          .maybeSingle();
+        assignedReferralCode = String(refreshedRow?.referral_code || '').trim();
+      }
+
+      if (assignedReferralCode) {
+        try {
+          localStorage.setItem(`purit_manager_password_${assignedReferralCode}`, password);
+        } catch {
+          // Ignore storage quota issues
+        }
       }
 
       // If active session immediately granted
       if (authResult.session) {
         await persistOwnManagerPassword(authUserId, password);
+        if (assignedReferralCode) {
+          void supabase.auth.updateUser({ data: { referral_code: assignedReferralCode } });
+        }
         const newMgr: Manager = {
           id: authUserId,
-          name: data.name.trim(),
-          mobile: cleanPhone,
-          referralCode: newReferralCode,
-          referredByCode: validReferrerCode,
-          referredById: validReferrerId || undefined,
+          name: insertRes.data?.name || data.name.trim(),
+          mobile: insertRes.data?.phone || cleanPhone,
+          referralCode: assignedReferralCode,
+          referredByCode: insertRes.data?.referred_by || validReferrerCode,
+          referredById: insertRes.data?.referred_by_id || validReferrerId || undefined,
           referredByName: validReferrerName || undefined,
-          registeredDate: new Date().toISOString().split('T')[0],
+          registeredDate: insertRes.data?.created_at
+            ? String(insertRes.data.created_at).split('T')[0]
+            : new Date().toISOString().split('T')[0],
           status: 'active',
           referredRestaurantsCount: 0,
           totalSalesGenerated: 0,
@@ -4416,7 +4458,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         await Promise.all([
           fetchManagerRestaurants(authUserId, newMgr),
-          fetchReferredManagers(newReferralCode, authUserId),
+          fetchReferredManagers(assignedReferralCode, authUserId),
           fetchWalletTransactions(authUserId),
         ]);
 
@@ -4427,7 +4469,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         return {
           success: true,
-          message: `Registration successful! Your unique referral code is ${newReferralCode}.`
+          message: `Registration successful! Your unique referral code is ${assignedReferralCode}.`
         };
       }
 
@@ -4439,6 +4481,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (signinData?.session && signinData.user) {
         await persistOwnManagerPassword(signinData.user.id, password);
+        if (assignedReferralCode) {
+          void supabase.auth.updateUser({ data: { referral_code: assignedReferralCode } });
+        }
         await loadManagerProfile(signinData.user.id, signinData.user);
         setIsAuthenticated(true);
         setRole('manager');
@@ -4446,13 +4491,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         return {
           success: true,
-          message: `Registration successful! Your unique referral code is ${newReferralCode}. Welcome to Purit Circle.`
+          message: `Registration successful! Your unique referral code is ${assignedReferralCode}. Welcome to Purit Circle.`
         };
       }
 
       return {
         success: true,
-        message: `Registration successful! Your unique referral code is ${newReferralCode}. Please sign in with your credentials.`
+        message: `Registration successful! Your unique referral code is ${assignedReferralCode}. Please sign in with your credentials.`
       };
     } catch (err: any) {
       console.error('Registration error:', err);
