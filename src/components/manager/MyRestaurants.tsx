@@ -16,9 +16,9 @@ import {
   CheckCircle2,
   Package,
   Sparkles,
-  Calendar,
-  ShoppingBag,
-  Receipt
+  ChevronDown,
+  ChevronRight,
+  Download
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { RestaurantReferral } from '../../types';
@@ -29,6 +29,8 @@ export const MyRestaurants: React.FC = () => {
     restaurants,
     salesTransactions,
     defaultCommissionRate,
+    erpProducts,
+    productCommissions,
     setIsAddRestaurantModalOpen
   } = useApp();
 
@@ -40,6 +42,12 @@ export const MyRestaurants: React.FC = () => {
 
   // Modals
   const [selectedRestaurant, setSelectedRestaurant] = useState<RestaurantReferral | null>(null);
+  const [isPercentagesOpen, setIsPercentagesOpen] = useState(false);
+
+  const openRestaurantModal = (rest: RestaurantReferral) => {
+    setSelectedRestaurant(rest);
+    setIsPercentagesOpen(false);
+  };
 
   const filteredRestaurants = myRestaurants.filter(r => {
     const matchesSearch = r.restaurantName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -66,6 +74,103 @@ export const MyRestaurants: React.FC = () => {
 
   // Aggregated product purchase breakdown for selected restaurant
   const fallbackCommissionRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
+
+  const productPercentageList = React.useMemo(() => {
+    const sourceList = erpProducts.length > 0 ? erpProducts : productCommissions;
+    const activeItems = sourceList.filter(p => p.isActive !== false);
+    if (activeItems.length > 0) {
+      return activeItems.map(p => ({
+        id: p.id || p.productId || p.productName,
+        name: p.productName,
+        percent: Number.isFinite(Number(p.commissionPercent))
+          ? Number(p.commissionPercent)
+          : fallbackCommissionRate,
+      }));
+    }
+    return [
+      { id: 'default_hand_wash', name: 'Hand Wash 5L', percent: fallbackCommissionRate },
+      { id: 'default_foam_wash', name: 'Foam Wash 5L', percent: fallbackCommissionRate },
+      { id: 'default_hrt_roll', name: 'HRT Roll', percent: fallbackCommissionRate },
+    ];
+  }, [erpProducts, productCommissions, fallbackCommissionRate]);
+
+  const handleDownloadLedger = () => {
+    if (!selectedRestaurant) return;
+
+    const escapeCsv = (val: string | number) => {
+      const str = String(val ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const headers = [
+      'Date',
+      'Invoice / Order ID',
+      'Product',
+      'Quantity',
+      'Amount (INR)',
+      'Commission Rate (%)',
+      'Reward Earned (INR)',
+    ];
+
+    const rows: (string | number)[][] = [];
+    restaurantSales.forEach(tx => {
+      const orderRef = tx.invoiceNumber || tx.id;
+      if (tx.items && tx.items.length > 0) {
+        tx.items.forEach(item => {
+          const pct = item.commissionPercent ?? fallbackCommissionRate;
+          const itemReward =
+            item.rewardAmount !== undefined
+              ? item.rewardAmount
+              : Math.round(item.totalAmount * (pct / 100));
+          rows.push([
+            tx.date,
+            orderRef,
+            item.productName,
+            item.unitsSold,
+            item.totalAmount,
+            `${pct}%`,
+            itemReward,
+          ]);
+        });
+      } else {
+        rows.push([
+          tx.date,
+          orderRef,
+          'Direct Invoice',
+          1,
+          tx.amount,
+          `${fallbackCommissionRate}%`,
+          tx.rewardAmount,
+        ]);
+      }
+    });
+
+    const csvLines = [
+      headers.map(escapeCsv).join(','),
+      ...rows.map(row => row.map(escapeCsv).join(',')),
+    ];
+    const csvContent = '\uFEFF' + csvLines.join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+
+    const slug =
+      selectedRestaurant.restaurantName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'restaurant';
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}-ledger.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
   const productSummary = React.useMemo(() => {
     if (!selectedRestaurant) return [];
 
@@ -129,8 +234,6 @@ export const MyRestaurants: React.FC = () => {
   const hrtRollUnits = productSummary
     .filter(p => p.productName.toLowerCase().includes('hrt') || p.productName.toLowerCase().includes('ht roll'))
     .reduce((sum, p) => sum + p.totalUnits, 0);
-
-  const totalUnitsPurchased = productSummary.reduce((sum, p) => sum + p.totalUnits, 0);
 
   return (
     <div className="space-y-6">
@@ -204,7 +307,7 @@ export const MyRestaurants: React.FC = () => {
                 return (
                   <div
                     key={rest.id}
-                    onClick={() => setSelectedRestaurant(rest)}
+                    onClick={() => openRestaurantModal(rest)}
                     className="p-3.5 hover:bg-[#F7F5EF] transition-colors cursor-pointer space-y-2.5 min-w-0"
                   >
                     <div className="flex items-start justify-between gap-2 min-w-0">
@@ -224,7 +327,7 @@ export const MyRestaurants: React.FC = () => {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedRestaurant(rest);
+                            openRestaurantModal(rest);
                           }}
                           className="p-1 rounded-lg text-[#78847D] hover:text-[#123C32] hover:bg-[#123C32]/10 transition-colors"
                           title="View Restaurant Details"
@@ -296,7 +399,7 @@ export const MyRestaurants: React.FC = () => {
                       <tr
                         key={rest.id}
                         className="hover:bg-[#F7F5EF] transition-colors cursor-pointer"
-                        onClick={() => setSelectedRestaurant(rest)}
+                        onClick={() => openRestaurantModal(rest)}
                       >
                         <td className="py-3 px-4">
                           <div className="font-bold text-[#123C32]">{rest.restaurantName}</div>
@@ -342,7 +445,7 @@ export const MyRestaurants: React.FC = () => {
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedRestaurant(rest);
+                              openRestaurantModal(rest);
                             }}
                             className="p-1.5 rounded-lg text-[#78847D] hover:text-[#123C32] hover:bg-[#123C32]/10 transition-colors"
                             title="View Restaurant Details"
@@ -384,32 +487,64 @@ export const MyRestaurants: React.FC = () => {
             {/* Scrollable Content */}
             <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain flex-1 space-y-4 text-xs">
 
-              {/* Financial Metrics */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
-                <div className="bg-[#F7F5EF] p-3 rounded-xl border border-[#E2E9E3] text-center">
-                  <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider">Total Orders</span>
-                  <span className="text-base sm:text-lg font-black text-[#123C32] block mt-1">
-                    {selectedRestaurant.totalOrders ?? restaurantSales.length}
-                  </span>
+              {/* Financial Metrics: Prominent Earned Rewards + Secondary Total Sales */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
+                <div className="sm:col-span-2 bg-gradient-to-br from-[#123C32] via-[#154A3D] to-[#1B6B50] p-4 sm:p-5 rounded-2xl border border-[#D5AE62]/60 shadow-sm flex items-center justify-between gap-3">
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-[11px] text-[#D5AE62] uppercase font-bold tracking-wider">
+                      <Sparkles className="w-3.5 h-3.5" /> Earned Rewards
+                    </span>
+                    <span className="text-2xl sm:text-3xl font-black text-white block mt-1 tabular-nums">
+                      ₹{selectedRestaurant.totalRewardsGenerated.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="hidden xs:flex w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#D5AE62]/20 border border-[#D5AE62]/40 items-center justify-center shrink-0">
+                    <TrendingUp className="w-5 h-5 text-[#D5AE62]" />
+                  </div>
                 </div>
-                <div className="bg-[#F7F5EF] p-3 rounded-xl border border-[#E2E9E3] text-center">
+
+                <div className="bg-[#F7F5EF] p-3.5 sm:p-4 rounded-2xl border border-[#E2E9E3] flex flex-col justify-center">
                   <span className="text-[10px] text-[#78847D] uppercase font-bold tracking-wider">Total Sales</span>
-                  <span className="text-base sm:text-lg font-black text-[#123C32] block mt-1">
+                  <span className="text-lg sm:text-xl font-black text-[#123C32] block mt-1 tabular-nums">
                     ₹{(selectedRestaurant.totalSales > 0 ? selectedRestaurant.totalSales : selectedRestaurant.monthlySales).toLocaleString('en-IN')}
                   </span>
                 </div>
-                <div className="bg-[#D5AE62]/15 p-3 rounded-xl border border-[#D5AE62]/40 text-center">
-                  <span className="text-[10px] text-[#123C32] uppercase font-bold tracking-wider">Earned Rewards</span>
-                  <span className="text-base sm:text-lg font-black text-[#123C32] block mt-1">
-                    ₹{selectedRestaurant.totalRewardsGenerated.toLocaleString('en-IN')}
+              </div>
+
+              {/* Collapsible Each Product Percentage Dropdown */}
+              <div className="border border-[#E2E9E3] rounded-xl bg-[#FFFFFF] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setIsPercentagesOpen(prev => !prev)}
+                  aria-expanded={isPercentagesOpen}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left bg-[#F7F5EF]/60 hover:bg-[#F7F5EF] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {isPercentagesOpen ? (
+                      <ChevronDown className="w-4 h-4 text-[#1B6B50] shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-[#1B6B50] shrink-0" />
+                    )}
+                    <span className="text-xs font-bold text-[#123C32]">Each Product Percentage</span>
+                  </div>
+                  <span className="text-[10px] font-semibold text-[#78847D] shrink-0">
+                    {productPercentageList.length} Products
                   </span>
-                </div>
-                <div className="bg-[#123C32]/5 p-3 rounded-xl border border-[#123C32]/20 text-center">
-                  <span className="text-[10px] text-[#123C32] uppercase font-bold tracking-wider">Items Sold</span>
-                  <span className="text-base sm:text-lg font-black text-[#123C32] block mt-1">
-                    {selectedRestaurant.totalUnitsSold ?? totalUnitsPurchased} <span className="text-xs font-semibold text-[#78847D]">Units</span>
-                  </span>
-                </div>
+                </button>
+
+                {isPercentagesOpen && (
+                  <div className="p-3 border-t border-[#E2E9E3] bg-white grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {productPercentageList.map(item => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F7F5EF]/70 border border-[#E2E9E3]/80 text-xs"
+                      >
+                        <span className="font-medium text-[#202B27] truncate">{item.name}</span>
+                        <span className="font-bold text-[#1B6B50] shrink-0">— {item.percent}%</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Core 3 Product Highlights: Hand Wash, Foam Wash, HRT Roll in Same Horizontal Line */}
@@ -580,79 +715,27 @@ export const MyRestaurants: React.FC = () => {
                 </div>
               </div>
 
-              {/* Recent Sales Orders (Live from public.sales) */}
+              {/* Download Ledger Action Card */}
               <div className="pt-2">
-                <div className="flex items-center justify-between mb-3 border-b border-[#E2E9E3] pb-2">
-                  <div className="flex items-center gap-2">
-                    <Receipt className="w-4 h-4 text-[#1B6B50]" />
-                    <h3 className="text-xs font-bold text-[#123C32]">Recent Sales Orders</h3>
+                <div className="p-4 rounded-xl border border-[#E2E9E3] bg-[#F7F5EF]/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-bold text-[#123C32] flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-[#1B6B50] shrink-0" />
+                      <span>Download Ledger</span>
+                    </h3>
+                    <p className="text-[11px] text-[#78847D] mt-0.5 break-words">
+                      Export complete sales &amp; reward history ({restaurantSales.length} {restaurantSales.length === 1 ? 'order' : 'orders'}) as CSV.
+                    </p>
                   </div>
-                  <span className="text-[10px] bg-[#21865A]/10 text-[#21865A] px-2 py-0.5 rounded-full font-bold">
-                    {restaurantSales.length} {restaurantSales.length === 1 ? 'Order' : 'Orders'}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={handleDownloadLedger}
+                    className="btn-primary text-xs px-4 py-2.5 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download Ledger</span>
+                  </button>
                 </div>
-
-                {restaurantSales.length === 0 ? (
-                  <div className="p-4 bg-[#F7F5EF] rounded-xl text-center text-xs text-[#78847D]">
-                    No live orders recorded yet for this restaurant in Purit Sales.
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {restaurantSales.map(order => (
-                      <div
-                        key={order.id}
-                        className="p-3.5 rounded-xl border border-[#E2E9E3] bg-[#F7F5EF]/50 hover:bg-[#F7F5EF] transition-colors"
-                      >
-                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E2E9E3]/70">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <ShoppingBag className="w-3.5 h-3.5 text-[#1B6B50] shrink-0" />
-                            <span className="font-mono font-bold text-[#123C32] truncate">
-                              {order.invoiceNumber || order.id}
-                            </span>
-                            <span className="text-[10px] text-[#78847D] flex items-center gap-1 shrink-0">
-                              <Calendar className="w-3 h-3" /> {order.date}
-                            </span>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <span className="font-black text-[#123C32]">₹{order.amount.toLocaleString('en-IN')}</span>
-                            <span className="text-[10px] text-[#21865A] font-bold block">
-                              +₹{order.rewardAmount.toLocaleString('en-IN')} reward
-                            </span>
-                          </div>
-                        </div>
-
-                        {order.items.length > 0 ? (
-                          <div className="flex flex-wrap gap-1.5 pt-2">
-                            {order.items.map((item, idx) => {
-                              const pct = item.commissionPercent ?? fallbackCommissionRate;
-                              const itemRw =
-                                item.rewardAmount !== undefined
-                                  ? item.rewardAmount
-                                  : Math.round(item.totalAmount * (pct / 100));
-                              return (
-                                <span
-                                  key={`${order.id}-item-${idx}`}
-                                  className="inline-flex flex-wrap items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-lg bg-white border border-[#E2E9E3] text-[#202B27]"
-                                >
-                                  <span>{item.productName}</span>
-                                  <span className="text-[#1B6B50] font-bold">× {item.unitsSold}</span>
-                                  {item.totalAmount > 0 && (
-                                    <span className="text-[#78847D]">(₹{item.totalAmount.toLocaleString('en-IN')})</span>
-                                  )}
-                                  <span className="text-[#21865A] font-bold">
-                                    • {pct}% (+₹{itemRw.toLocaleString('en-IN')})
-                                  </span>
-                                </span>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <p className="text-[11px] text-[#78847D] pt-2">Direct invoice entry</p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
 
             </div>
