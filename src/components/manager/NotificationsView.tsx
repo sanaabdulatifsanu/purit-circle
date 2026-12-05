@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { RestaurantReferral } from '../../types';
+import {
+  RestaurantProductRatesEditor,
+  buildRestaurantProductCatalog,
+  buildInitialProductRatesDraft,
+  parseProductRatesDraft,
+} from '../shared/RestaurantProductRatesEditor';
 import { 
   Bell, 
   CheckCircle2, 
@@ -33,11 +39,18 @@ export const NotificationsView: React.FC = () => {
     restaurants, 
     allManagers, 
     defaultCommissionRate,
+    erpProducts,
+    productCommissions,
     forwardRestaurantToAdmin,
     approveRestaurant, 
     convertToPuritCustomer,
     rejectRestaurant 
   } = useApp();
+
+  const productCatalog = useMemo(
+    () => buildRestaurantProductCatalog(erpProducts, productCommissions),
+    [erpProducts, productCommissions]
+  );
 
   const [activeTab, setActiveTab] = useState<'all' | 'verifications' | 'system'>('all');
   const [actionFeedback, setActionFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -47,11 +60,13 @@ export const NotificationsView: React.FC = () => {
   const [convertTarget, setConvertTarget] = useState<{ id: string; name: string; managerName: string; managerCode: string; existingPurityId?: string } | null>(null);
   const [purityCustomerId, setPurityCustomerId] = useState('');
   const [convertPersonalPct, setConvertPersonalPct] = useState<string>(String(defaultCommissionRate ?? 10));
+  const [convertProductRates, setConvertProductRates] = useState<Record<string, string>>({});
   const [isConverting, setIsConverting] = useState(false);
 
   // Quick Approve & Set Personal Percentage modal state
   const [approveTarget, setApproveTarget] = useState<{ id: string; name: string } | null>(null);
   const [approvePersonalPct, setApprovePersonalPct] = useState<string>(String(defaultCommissionRate ?? 10));
+  const [approveProductRates, setApproveProductRates] = useState<Record<string, string>>({});
   const [processingId, setProcessingId] = useState<string | null>(null);
 
   const toggleExpand = (id: string) => {
@@ -60,6 +75,8 @@ export const NotificationsView: React.FC = () => {
 
   const openConvertModal = (restaurantId: string, restName: string, mgrName: string, mgrCode: string, existingId?: string) => {
     const autoId = existingId || `PUR-BLR-${Math.floor(1000 + Math.random() * 9000)}`;
+    const matchedRest = restaurants.find(r => r.id === restaurantId);
+    const basePct = matchedRest?.personalPercentage ?? defaultCommissionRate ?? 10;
     setConvertTarget({
       id: restaurantId,
       name: restName,
@@ -68,7 +85,10 @@ export const NotificationsView: React.FC = () => {
       existingPurityId: autoId,
     });
     setPurityCustomerId(autoId);
-    setConvertPersonalPct(String(defaultCommissionRate ?? 10));
+    setConvertPersonalPct(String(basePct));
+    setConvertProductRates(
+      buildInitialProductRatesDraft(productCatalog, matchedRest?.productPercentages, basePct)
+    );
   };
 
   const handleConfirmConversion = async (e: React.FormEvent) => {
@@ -77,10 +97,11 @@ export const NotificationsView: React.FC = () => {
     const parsedPct = convertPersonalPct.trim() === '' ? null : Number(convertPersonalPct);
     const validPct = parsedPct !== null && Number.isFinite(parsedPct)
       ? Math.max(0, Math.min(100, parsedPct))
-      : null;
+      : (defaultCommissionRate ?? 10);
+    const productPcts = parseProductRatesDraft(convertProductRates, productCatalog, validPct);
 
     setIsConverting(true);
-    const res = await convertToPuritCustomer(convertTarget.id, purityCustomerId, validPct);
+    const res = await convertToPuritCustomer(convertTarget.id, purityCustomerId, validPct, productPcts);
     setIsConverting(false);
     setConvertTarget(null);
     setActionFeedback({ type: res.success ? 'success' : 'error', message: res.message });
@@ -102,8 +123,13 @@ export const NotificationsView: React.FC = () => {
 
   const handleApprove = (restaurantId: string, restaurantName: string) => {
     if (processingId === restaurantId) return;
+    const matchedRest = restaurants.find(r => r.id === restaurantId);
+    const basePct = matchedRest?.personalPercentage ?? defaultCommissionRate ?? 10;
     setApproveTarget({ id: restaurantId, name: restaurantName });
-    setApprovePersonalPct(String(defaultCommissionRate ?? 10));
+    setApprovePersonalPct(String(basePct));
+    setApproveProductRates(
+      buildInitialProductRatesDraft(productCatalog, matchedRest?.productPercentages, basePct)
+    );
   };
 
   const handleConfirmApproveWithRate = async (e: React.FormEvent) => {
@@ -112,10 +138,11 @@ export const NotificationsView: React.FC = () => {
     const parsedPct = approvePersonalPct.trim() === '' ? null : Number(approvePersonalPct);
     const validPct = parsedPct !== null && Number.isFinite(parsedPct)
       ? Math.max(0, Math.min(100, parsedPct))
-      : null;
+      : (defaultCommissionRate ?? 10);
+    const productPcts = parseProductRatesDraft(approveProductRates, productCatalog, validPct);
 
     setProcessingId(approveTarget.id);
-    const res = await approveRestaurant(approveTarget.id, undefined, validPct);
+    const res = await approveRestaurant(approveTarget.id, undefined, validPct, productPcts);
     setProcessingId(null);
     setApproveTarget(null);
     setActionFeedback({
@@ -686,8 +713,8 @@ export const NotificationsView: React.FC = () => {
       {/* Modal: Convert to Purit Customer */}
       {convertTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div 
-            className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl p-6 max-w-md w-full shadow-2xl relative space-y-5 animate-in zoom-in-95 duration-200"
+          <div
+            className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl relative space-y-5 animate-in zoom-in-95 duration-200"
             role="dialog"
             aria-modal="true"
             aria-labelledby="convert-modal-title"
@@ -788,6 +815,19 @@ export const NotificationsView: React.FC = () => {
                 </p>
               </div>
 
+              <RestaurantProductRatesEditor
+                catalog={productCatalog}
+                baseRate={Number(convertPersonalPct) || defaultCommissionRate || 10}
+                ratesDraft={convertProductRates}
+                onChangeRate={(name, val) => setConvertProductRates(prev => ({ ...prev, [name]: val }))}
+                onApplyBaseToAll={() => {
+                  const base = Number(convertPersonalPct) || defaultCommissionRate || 10;
+                  setConvertProductRates(buildInitialProductRatesDraft(productCatalog, undefined, base));
+                }}
+                defaultExpanded={false}
+                label="Per-Product Commission Rates for Restaurant"
+              />
+
               {/* Benefits Banner */}
               <div className="bg-[#21865A]/5 border border-[#21865A]/20 rounded-xl p-3 text-[11px] text-[#1B6B50] space-y-1">
                 <div className="flex items-center gap-1.5 font-medium">
@@ -837,7 +877,7 @@ export const NotificationsView: React.FC = () => {
       {approveTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
           <div
-            className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl p-6 max-w-md w-full shadow-2xl relative space-y-4 animate-in zoom-in-95 duration-200"
+            className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl relative space-y-4 animate-in zoom-in-95 duration-200"
             role="dialog"
             aria-modal="true"
           >
@@ -878,6 +918,19 @@ export const NotificationsView: React.FC = () => {
                   Default rate: {defaultCommissionRate}%. Future edits only affect new sales from that timestamp onward.
                 </p>
               </div>
+
+              <RestaurantProductRatesEditor
+                catalog={productCatalog}
+                baseRate={Number(approvePersonalPct) || defaultCommissionRate || 10}
+                ratesDraft={approveProductRates}
+                onChangeRate={(name, val) => setApproveProductRates(prev => ({ ...prev, [name]: val }))}
+                onApplyBaseToAll={() => {
+                  const base = Number(approvePersonalPct) || defaultCommissionRate || 10;
+                  setApproveProductRates(buildInitialProductRatesDraft(productCatalog, undefined, base));
+                }}
+                defaultExpanded={false}
+                label="Per-Product Commission Rates for Restaurant"
+              />
 
               <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#E2E9E3]">
                 <button

@@ -89,6 +89,7 @@ export interface RestaurantReferral {
   referralBonusAmount?: number;
   personalPercentage?: number | null;
   personalPercentageUpdatedAt?: string;
+  productPercentages?: Record<string, number>;
 }
 
 export interface RestaurantRateHistoryEntry {
@@ -97,6 +98,8 @@ export interface RestaurantRateHistoryEntry {
   customerId?: string;
   previousPercentage: number | null;
   newPercentage: number | null;
+  previousProductPercentages?: Record<string, number> | null;
+  newProductPercentages?: Record<string, number> | null;
   effectiveFrom: string;
   changedBy?: string;
   note?: string;

@@ -1,13 +1,15 @@
 -- Migration: Per-restaurant Personal Commission Percentage + Immutable Historical Sales Reward Snapshots
 -- Safe to re-run (idempotent)
 
--- 1. Add nullable personal_percentage column to restaurant tables (NULL = use product/global default)
+-- 1. Add nullable personal_percentage and product_percentages columns to restaurant tables (NULL = use global default)
 ALTER TABLE IF EXISTS public.circle_restaurant_requests
   ADD COLUMN IF NOT EXISTS personal_percentage numeric,
+  ADD COLUMN IF NOT EXISTS product_percentages jsonb,
   ADD COLUMN IF NOT EXISTS personal_percentage_updated_at timestamptz;
 
 ALTER TABLE IF EXISTS public.customers
-  ADD COLUMN IF NOT EXISTS personal_percentage numeric;
+  ADD COLUMN IF NOT EXISTS personal_percentage numeric,
+  ADD COLUMN IF NOT EXISTS product_percentages jsonb;
 
 -- 2. Rate change audit log with effective_from timestamp
 CREATE TABLE IF NOT EXISTS public.circle_restaurant_rate_history (
@@ -16,11 +18,17 @@ CREATE TABLE IF NOT EXISTS public.circle_restaurant_rate_history (
   customer_id text,
   previous_percentage numeric,
   new_percentage numeric,
+  previous_product_percentages jsonb,
+  new_product_percentages jsonb,
   effective_from timestamptz NOT NULL DEFAULT now(),
   changed_by text,
   note text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE IF EXISTS public.circle_restaurant_rate_history
+  ADD COLUMN IF NOT EXISTS previous_product_percentages jsonb,
+  ADD COLUMN IF NOT EXISTS new_product_percentages jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_circle_restaurant_rate_history_rest_id
   ON public.circle_restaurant_rate_history (restaurant_id, effective_from DESC);
@@ -110,6 +118,7 @@ DECLARE
   v_sale_created_at timestamptz;
   v_request_id text;
   v_personal_pct numeric;
+  v_product_pcts jsonb;
   v_default_pct numeric := 10;
   v_applied_pct numeric;
   v_reward_amount numeric := 0;
@@ -150,9 +159,9 @@ BEGIN
     v_sale_created_at := now();
   END;
 
-  -- Resolve restaurant & active personal_percentage
-  SELECT r.id, r.personal_percentage
-  INTO v_request_id, v_personal_pct
+  -- Resolve restaurant & active personal_percentage / product_percentages
+  SELECT r.id, r.personal_percentage, r.product_percentages
+  INTO v_request_id, v_personal_pct, v_product_pcts
   FROM public.circle_restaurant_requests r
   WHERE r.customer_id = v_customer_id
      OR r.purity_customer_id = v_customer_id
@@ -160,9 +169,11 @@ BEGIN
   ORDER BY r.approved_at DESC NULLS LAST, r.created_at DESC
   LIMIT 1;
 
-  IF v_personal_pct IS NULL AND v_customer_id IS NOT NULL THEN
-    SELECT c.personal_percentage
-    INTO v_personal_pct
+  IF (v_personal_pct IS NULL OR v_product_pcts IS NULL) AND v_customer_id IS NOT NULL THEN
+    SELECT
+      COALESCE(v_personal_pct, c.personal_percentage),
+      COALESCE(v_product_pcts, c.product_percentages)
+    INTO v_personal_pct, v_product_pcts
     FROM public.customers c
     WHERE c.id = v_customer_id
     LIMIT 1;
@@ -196,16 +207,24 @@ BEGIN
       v_unit_price := COALESCE(NULLIF(trim(v_item ->> 'unitPrice'), '')::numeric, NULLIF(trim(v_item ->> 'price'), '')::numeric, NULLIF(trim(v_item ->> 'rate'), '')::numeric, 0);
       v_line_total := COALESCE(NULLIF(trim(v_item ->> 'total'), '')::numeric, NULLIF(trim(v_item ->> 'totalAmount'), '')::numeric, NULLIF(trim(v_item ->> 'amount'), '')::numeric, round(v_qty * v_unit_price));
 
-      IF v_personal_pct IS NOT NULL THEN
-        v_item_pct := v_personal_pct;
-      ELSE
-        SELECT pc.commission_percent
-        INTO v_item_pct
-        FROM public.circle_product_commissions pc
-        WHERE pc.is_active = true
-          AND ((v_item_id <> '' AND pc.product_id = v_item_id) OR lower(trim(pc.product_name)) = lower(trim(v_item_name)))
-        LIMIT 1;
-        v_item_pct := COALESCE(v_item_pct, v_default_pct, 10);
+      -- 1) Check restaurant-specific product percentage (by product_id or case-insensitive name)
+      v_item_pct := NULL;
+      IF jsonb_typeof(v_product_pcts) = 'object' THEN
+        IF v_item_id <> '' AND (v_product_pcts ? v_item_id) THEN
+          v_item_pct := NULLIF(trim(v_product_pcts ->> v_item_id), '')::numeric;
+        END IF;
+        IF v_item_pct IS NULL AND v_item_name <> '' THEN
+          SELECT NULLIF(trim(e.value), '')::numeric
+          INTO v_item_pct
+          FROM jsonb_each_text(v_product_pcts) e
+          WHERE lower(trim(e.key)) = lower(trim(v_item_name))
+          LIMIT 1;
+        END IF;
+      END IF;
+
+      -- 2) Fallback to restaurant personal_percentage or global default
+      IF v_item_pct IS NULL THEN
+        v_item_pct := COALESCE(v_personal_pct, v_default_pct, 10);
       END IF;
 
       v_item_reward := round(COALESCE(v_line_total, 0) * (v_item_pct / 100.0));
@@ -276,11 +295,13 @@ CREATE TRIGGER trg_snapshot_sale_reward_rate
   FOR EACH ROW
   EXECUTE FUNCTION public.trg_fn_snapshot_sale_reward_rate();
 
--- 6. Admin RPC to update a restaurant's personal percentage for FUTURE sales only & log rate history
+-- 6. Admin RPC to update a restaurant's personal & product-wise percentages for FUTURE sales only & log rate history
+DROP FUNCTION IF EXISTS public.admin_set_restaurant_personal_percentage(text, numeric, text);
 CREATE OR REPLACE FUNCTION public.admin_set_restaurant_personal_percentage(
   target_restaurant_id text,
   new_percentage numeric,
-  note_text text DEFAULT NULL
+  note_text text DEFAULT NULL,
+  new_product_percentages jsonb DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -289,6 +310,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_prev_pct numeric;
+  v_prev_product_pcts jsonb;
   v_customer_id text;
   v_purity_id text;
   v_now timestamptz := now();
@@ -302,21 +324,21 @@ BEGIN
     RAISE EXCEPTION 'Commission percentage must be between 0 and 100';
   END IF;
 
-  SELECT r.personal_percentage, r.customer_id, r.purity_customer_id
-  INTO v_prev_pct, v_customer_id, v_purity_id
+  SELECT r.personal_percentage, r.product_percentages, r.customer_id, r.purity_customer_id
+  INTO v_prev_pct, v_prev_product_pcts, v_customer_id, v_purity_id
   FROM public.circle_restaurant_requests r
   WHERE r.id = target_restaurant_id OR r.customer_id = target_restaurant_id
   LIMIT 1;
 
   IF v_customer_id IS NULL THEN
-    SELECT c.personal_percentage, c.id
-    INTO v_prev_pct, v_customer_id
+    SELECT c.personal_percentage, c.product_percentages, c.id
+    INTO v_prev_pct, v_prev_product_pcts, v_customer_id
     FROM public.customers c
     WHERE c.id = target_restaurant_id
     LIMIT 1;
   END IF;
 
-  -- Lock snapshots for any existing unsnapshotted sales of this restaurant BEFORE changing its personal percentage
+  -- Lock snapshots for any existing unsnapshotted sales of this restaurant BEFORE changing its personal/product percentages
   FOR v_sale IN
     SELECT s.*
     FROM public.sales s
@@ -327,20 +349,25 @@ BEGIN
     PERFORM public.snapshot_single_sale_row(v_sale);
   END LOOP;
 
-  -- Update personal_percentage on restaurant records for FUTURE sales only
+  -- Update personal_percentage and product_percentages on restaurant records for FUTURE sales only
   UPDATE public.circle_restaurant_requests
   SET
     personal_percentage = new_percentage,
+    product_percentages = COALESCE(new_product_percentages, product_percentages),
     personal_percentage_updated_at = v_now
   WHERE id = target_restaurant_id OR customer_id = target_restaurant_id;
 
   IF v_customer_id IS NOT NULL THEN
     UPDATE public.customers
-    SET personal_percentage = new_percentage
+    SET
+      personal_percentage = new_percentage,
+      product_percentages = COALESCE(new_product_percentages, product_percentages)
     WHERE id = v_customer_id;
   ELSE
     UPDATE public.customers
-    SET personal_percentage = new_percentage
+    SET
+      personal_percentage = new_percentage,
+      product_percentages = COALESCE(new_product_percentages, product_percentages)
     WHERE id = target_restaurant_id;
   END IF;
 
@@ -349,6 +376,8 @@ BEGIN
     customer_id,
     previous_percentage,
     new_percentage,
+    previous_product_percentages,
+    new_product_percentages,
     effective_from,
     changed_by,
     note
@@ -357,22 +386,26 @@ BEGIN
     v_customer_id,
     v_prev_pct,
     new_percentage,
+    v_prev_product_pcts,
+    COALESCE(new_product_percentages, v_prev_product_pcts),
     v_now,
     auth.jwt() ->> 'email',
-    COALESCE(note_text, 'Updated restaurant personal commission percentage')
+    COALESCE(note_text, 'Updated restaurant commission percentages')
   );
 
   RETURN jsonb_build_object(
     'success', true,
     'previous_percentage', v_prev_pct,
     'new_percentage', new_percentage,
+    'previous_product_percentages', v_prev_product_pcts,
+    'new_product_percentages', COALESCE(new_product_percentages, v_prev_product_pcts),
     'effective_from', v_now
   );
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.admin_set_restaurant_personal_percentage(text, numeric, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.admin_set_restaurant_personal_percentage(text, numeric, text) TO authenticated;
+REVOKE ALL ON FUNCTION public.admin_set_restaurant_personal_percentage(text, numeric, text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_set_restaurant_personal_percentage(text, numeric, text, jsonb) TO authenticated;
 
 -- 7. RPC for idempotent initial snapshotting of unsnapshotted historical sales (never overwrites existing rows)
 CREATE OR REPLACE FUNCTION public.ensure_sale_reward_snapshots(snapshots_json jsonb)

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, resolveRestaurantProductPercent } from '../../context/AppContext';
 import {
   PlusCircle,
   Plus,
@@ -73,34 +73,39 @@ export const MyRestaurants: React.FC = () => {
   const restaurantSales = selectedRestaurant ? getSalesForRestaurant(selectedRestaurant) : [];
 
   // Aggregated product purchase breakdown for selected restaurant
-  const fallbackCommissionRate = currentManager.commissionRate ?? defaultCommissionRate ?? 10;
+  const fallbackCommissionRate = defaultCommissionRate ?? currentManager.commissionRate ?? 10;
 
   const productPercentageList = React.useMemo(() => {
-    const hasPersonalPct =
-      selectedRestaurant?.personalPercentage !== null &&
-      selectedRestaurant?.personalPercentage !== undefined &&
-      Number.isFinite(Number(selectedRestaurant.personalPercentage));
-    const personalPct = hasPersonalPct ? Number(selectedRestaurant!.personalPercentage) : null;
-
     const sourceList = erpProducts.length > 0 ? erpProducts : productCommissions;
     const activeItems = sourceList.filter(p => p.isActive !== false);
     if (activeItems.length > 0) {
       return activeItems.map(p => ({
         id: p.id || p.productId || p.productName,
         name: p.productName,
-        percent:
-          personalPct !== null
-            ? personalPct
-            : Number.isFinite(Number(p.commissionPercent))
-              ? Number(p.commissionPercent)
-              : fallbackCommissionRate,
+        percent: resolveRestaurantProductPercent(
+          selectedRestaurant,
+          p.productId,
+          p.productName,
+          fallbackCommissionRate
+        ),
       }));
     }
-    const effectiveRate = personalPct !== null ? personalPct : fallbackCommissionRate;
     return [
-      { id: 'default_hand_wash', name: 'Hand Wash 5L', percent: effectiveRate },
-      { id: 'default_foam_wash', name: 'Foam Wash 5L', percent: effectiveRate },
-      { id: 'default_hrt_roll', name: 'HRT Roll', percent: effectiveRate },
+      {
+        id: 'default_hand_wash',
+        name: 'Hand Wash 5L',
+        percent: resolveRestaurantProductPercent(selectedRestaurant, 'Hand Wash 5L', 'Hand Wash 5L', fallbackCommissionRate),
+      },
+      {
+        id: 'default_foam_wash',
+        name: 'Foam Wash 5L',
+        percent: resolveRestaurantProductPercent(selectedRestaurant, 'Foam Wash 5L', 'Foam Wash 5L', fallbackCommissionRate),
+      },
+      {
+        id: 'default_hrt_roll',
+        name: 'HRT Roll',
+        percent: resolveRestaurantProductPercent(selectedRestaurant, 'HRT Roll', 'HRT Roll', fallbackCommissionRate),
+      },
     ];
   }, [erpProducts, productCommissions, fallbackCommissionRate, selectedRestaurant]);
 

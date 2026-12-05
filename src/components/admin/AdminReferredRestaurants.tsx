@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import React, { useMemo, useState } from 'react';
+import { useApp, resolveRestaurantProductPercent } from '../../context/AppContext';
 import {
   Store,
   Search,
@@ -16,6 +16,12 @@ import {
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { RestaurantReferral, RestaurantRateHistoryEntry } from '../../types';
+import {
+  RestaurantProductRatesEditor,
+  buildRestaurantProductCatalog,
+  buildInitialProductRatesDraft,
+  parseProductRatesDraft,
+} from '../shared/RestaurantProductRatesEditor';
 
 interface AdminReferredRestaurantsProps {
   onToggleSidebar?: () => void;
@@ -27,12 +33,19 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
     allManagers,
     salesTransactions,
     defaultCommissionRate,
+    erpProducts,
+    productCommissions,
     approveRestaurant,
     addRestaurantAsAdmin,
     updateRestaurantPersonalPercentage,
     fetchRestaurantRateHistory,
     rejectRestaurant,
   } = useApp();
+
+  const productCatalog = useMemo(
+    () => buildRestaurantProductCatalog(erpProducts, productCommissions),
+    [erpProducts, productCommissions]
+  );
 
   const [search, setSearch] = useState('');
   const [tabFilter, setTabFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
@@ -42,11 +55,13 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
   const [mappingTarget, setMappingTarget] = useState<RestaurantReferral | null>(null);
   const [purityCustomerId, setPurityCustomerId] = useState('');
   const [approvalPersonalPct, setApprovalPersonalPct] = useState(String(defaultCommissionRate ?? 10));
+  const [approvalProductRates, setApprovalProductRates] = useState<Record<string, string>>({});
   const [isApproving, setIsApproving] = useState(false);
 
   // Edit Personal Percentage modal state
   const [editRateTarget, setEditRateTarget] = useState<RestaurantReferral | null>(null);
   const [editPersonalPct, setEditPersonalPct] = useState('');
+  const [editProductRates, setEditProductRates] = useState<Record<string, string>>({});
   const [editRateNote, setEditRateNote] = useState('');
   const [isSavingRate, setIsSavingRate] = useState(false);
 
@@ -63,6 +78,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
   const [newRestManagerId, setNewRestManagerId] = useState('');
   const [newRestPurityId, setNewRestPurityId] = useState('');
   const [newRestPersonalPct, setNewRestPersonalPct] = useState(String(defaultCommissionRate ?? 10));
+  const [newRestProductRates, setNewRestProductRates] = useState<Record<string, string>>({});
   const [isAddingRest, setIsAddingRest] = useState(false);
 
   // Rejection modal state
@@ -129,6 +145,9 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
         ? rest.personalPercentage
         : (defaultCommissionRate ?? 10);
     setApprovalPersonalPct(String(defaultPct));
+    setApprovalProductRates(
+      buildInitialProductRatesDraft(productCatalog, rest.productPercentages, defaultPct)
+    );
   };
 
   const handleApproveAndMap = async (e: React.FormEvent) => {
@@ -137,13 +156,15 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
     const parsedPct = approvalPersonalPct.trim() === '' ? null : Number(approvalPersonalPct);
     const validPct = parsedPct !== null && Number.isFinite(parsedPct)
       ? Math.max(0, Math.min(100, parsedPct))
-      : null;
+      : (defaultCommissionRate ?? 10);
+    const productPcts = parseProductRatesDraft(approvalProductRates, productCatalog, validPct);
 
     setIsApproving(true);
     const res = await approveRestaurant(
       mappingTarget.id,
       purityCustomerId || mappingTarget.existingPurityCustomerId || 'PUR-MAN-1092',
-      validPct
+      validPct,
+      productPcts
     );
     setIsApproving(false);
     setMappingTarget(null);
@@ -158,6 +179,9 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
         ? rest.personalPercentage
         : (defaultCommissionRate ?? 10);
     setEditPersonalPct(String(currentPct));
+    setEditProductRates(
+      buildInitialProductRatesDraft(productCatalog, rest.productPercentages, currentPct)
+    );
     setEditRateNote('');
   };
 
@@ -168,17 +192,25 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
     const validPct = parsedPct !== null && Number.isFinite(parsedPct)
       ? Math.max(0, Math.min(100, parsedPct))
       : null;
+    const productPcts = parseProductRatesDraft(
+      editProductRates,
+      productCatalog,
+      validPct ?? (defaultCommissionRate ?? 10)
+    );
 
     setIsSavingRate(true);
     const res = await updateRestaurantPersonalPercentage(
       editRateTarget.id,
       validPct,
-      editRateNote.trim() || undefined
+      editRateNote.trim() || undefined,
+      productPcts
     );
     setIsSavingRate(false);
 
     if (detailTarget?.id === editRateTarget.id) {
-      setDetailTarget(prev => (prev ? { ...prev, personalPercentage: validPct } : prev));
+      setDetailTarget(prev =>
+        prev ? { ...prev, personalPercentage: validPct, productPercentages: productPcts } : prev
+      );
       const updatedHist = await fetchRestaurantRateHistory(editRateTarget.id);
       setDetailHistory(updatedHist);
     }
@@ -200,7 +232,9 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
     setNewRestCity('Kochi');
     setNewRestManagerId(allManagers[0]?.id || '');
     setNewRestPurityId(`PUR-BLR-${Math.floor(1000 + Math.random() * 9000)}`);
-    setNewRestPersonalPct(String(defaultCommissionRate ?? 10));
+    const basePct = defaultCommissionRate ?? 10;
+    setNewRestPersonalPct(String(basePct));
+    setNewRestProductRates(buildInitialProductRatesDraft(productCatalog, undefined, basePct));
     setIsAddModalOpen(true);
   };
 
@@ -211,6 +245,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
     const validPct = parsedPct !== null && Number.isFinite(parsedPct)
       ? Math.max(0, Math.min(100, parsedPct))
       : (defaultCommissionRate ?? 10);
+    const productPcts = parseProductRatesDraft(newRestProductRates, productCatalog, validPct);
 
     setIsAddingRest(true);
     const res = await addRestaurantAsAdmin({
@@ -222,6 +257,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
       managerId: newRestManagerId,
       mappedPurityId: newRestPurityId.trim(),
       personalPercentage: validPct,
+      productPercentages: productPcts,
     });
     setIsAddingRest(false);
     setIsAddModalOpen(false);
@@ -543,10 +579,10 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
         </div>
       </div>
 
-      {/* APPROVAL & PURITY MAPPING MODAL (with Personal Commission Percentage) */}
+      {/* APPROVAL & PURITY MAPPING MODAL (with Personal & Per-Product Commission Percentages) */}
       {mappingTarget && (
         <div className="fixed inset-0 z-50 bg-[#202B27]/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl max-w-md w-full p-6 shadow-elevated relative">
+          <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-elevated relative">
             <button
               onClick={() => setMappingTarget(null)}
               className="absolute top-4 right-4 p-1.5 text-[#78847D] hover:text-[#123C32] rounded-lg hover:bg-[#F7F5EF]"
@@ -581,7 +617,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
 
               <div>
                 <label className="font-semibold text-[#202B27] block mb-1">
-                  Personal Commission Percentage (%):
+                  Personal Base Commission Percentage (%):
                 </label>
                 <div className="relative">
                   <input
@@ -600,6 +636,19 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                   Pre-filled with default ({defaultCommissionRate}%). Saved with an effective timestamp for this restaurant.
                 </span>
               </div>
+
+              <RestaurantProductRatesEditor
+                catalog={productCatalog}
+                baseRate={Number(approvalPersonalPct) || defaultCommissionRate || 10}
+                ratesDraft={approvalProductRates}
+                onChangeRate={(name, val) => setApprovalProductRates(prev => ({ ...prev, [name]: val }))}
+                onApplyBaseToAll={() => {
+                  const base = Number(approvalPersonalPct) || defaultCommissionRate || 10;
+                  setApprovalProductRates(buildInitialProductRatesDraft(productCatalog, undefined, base));
+                }}
+                defaultExpanded={true}
+                label="Per-Product Commission Rates for Restaurant"
+              />
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#E2E9E3]">
                 <button
@@ -622,10 +671,10 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
         </div>
       )}
 
-      {/* EDIT PERSONAL PERCENTAGE MODAL (Future Sales Only) */}
+      {/* EDIT PERSONAL & PRODUCT PERCENTAGES MODAL (Future Sales Only) */}
       {editRateTarget && (
         <div className="fixed inset-0 z-50 bg-[#202B27]/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl max-w-md w-full p-6 shadow-elevated relative">
+          <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-elevated relative">
             <button
               onClick={() => setEditRateTarget(null)}
               className="absolute top-4 right-4 p-1.5 text-[#78847D] hover:text-[#123C32] rounded-lg hover:bg-[#F7F5EF]"
@@ -634,16 +683,16 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
             </button>
 
             <h3 className="text-base font-bold text-[#123C32] mb-1">
-              Edit Personal Percentage
+              Edit Restaurant Commission Rates
             </h3>
             <p className="text-xs text-[#78847D] mb-4">
-              Update active commission rate for <strong className="text-[#123C32]">{editRateTarget.restaurantName}</strong>.
+              Update base &amp; per-product percentages for <strong className="text-[#123C32]">{editRateTarget.restaurantName}</strong>.
             </p>
 
             <form onSubmit={handleSavePersonalPercentage} className="space-y-4 text-xs">
               <div>
                 <label className="font-semibold text-[#202B27] block mb-1">
-                  Personal Commission Percentage (%):
+                  Personal Base Commission Percentage (%):
                 </label>
                 <div className="relative">
                   <input
@@ -659,6 +708,19 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 font-bold text-[#78847D]">%</span>
                 </div>
               </div>
+
+              <RestaurantProductRatesEditor
+                catalog={productCatalog}
+                baseRate={Number(editPersonalPct) || defaultCommissionRate || 10}
+                ratesDraft={editProductRates}
+                onChangeRate={(name, val) => setEditProductRates(prev => ({ ...prev, [name]: val }))}
+                onApplyBaseToAll={() => {
+                  const base = Number(editPersonalPct) || defaultCommissionRate || 10;
+                  setEditProductRates(buildInitialProductRatesDraft(productCatalog, undefined, base));
+                }}
+                defaultExpanded={true}
+                label="Per-Product Commission Rates (Future Sales)"
+              />
 
               <div>
                 <label className="font-semibold text-[#202B27] block mb-1">
@@ -701,7 +763,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
       {/* ADMIN DIRECT ADD RESTAURANT MODAL */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 bg-[#202B27]/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl max-w-md w-full p-6 shadow-elevated relative">
+          <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-elevated relative">
             <button
               onClick={() => setIsAddModalOpen(false)}
               className="absolute top-4 right-4 p-1.5 text-[#78847D] hover:text-[#123C32] rounded-lg hover:bg-[#F7F5EF]"
@@ -791,7 +853,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
 
               <div>
                 <label className="font-semibold text-[#202B27] block mb-1">
-                  Personal Commission Percentage (%) *
+                  Personal Base Commission Percentage (%) *
                 </label>
                 <div className="relative">
                   <input
@@ -807,6 +869,19 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 font-bold text-[#78847D]">%</span>
                 </div>
               </div>
+
+              <RestaurantProductRatesEditor
+                catalog={productCatalog}
+                baseRate={Number(newRestPersonalPct) || defaultCommissionRate || 10}
+                ratesDraft={newRestProductRates}
+                onChangeRate={(name, val) => setNewRestProductRates(prev => ({ ...prev, [name]: val }))}
+                onApplyBaseToAll={() => {
+                  const base = Number(newRestPersonalPct) || defaultCommissionRate || 10;
+                  setNewRestProductRates(buildInitialProductRatesDraft(productCatalog, undefined, base));
+                }}
+                defaultExpanded={false}
+                label="Per-Product Commission Rates"
+              />
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#E2E9E3]">
                 <button
@@ -877,7 +952,7 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
               {detailTarget.status !== 'rejected' && detailTarget.status !== 'pending' && (
                 <div className="p-3.5 rounded-xl bg-[#F7F5EF] border border-[#E2E9E3] flex items-center justify-between gap-3">
                   <div>
-                    <div className="font-bold text-[#123C32]">Personal Commission Percentage</div>
+                    <div className="font-bold text-[#123C32]">Personal &amp; Product Commission Rates</div>
                     <div className="text-[11px] text-[#78847D]">
                       Editing applies only to future sales; past {detailSales.length} order(s) keep their original rate.
                     </div>
@@ -887,10 +962,36 @@ export const AdminReferredRestaurants: React.FC<AdminReferredRestaurantsProps> =
                     onClick={() => openEditPercentageModal(detailTarget)}
                     className="btn-primary text-xs px-3.5 py-2 shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Edit3 className="w-3.5 h-3.5" /> Edit Percentage
+                    <Edit3 className="w-3.5 h-3.5" /> Edit Rates
                   </button>
                 </div>
               )}
+
+              <div>
+                <h4 className="text-xs font-bold text-[#123C32] mb-2 flex items-center gap-1.5">
+                  <Percent className="w-3.5 h-3.5 text-[#1B6B50]" />
+                  <span>Assigned Per-Product Commission Rates ({productCatalog.length})</span>
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto p-2 rounded-xl border border-[#E2E9E3] bg-[#FAF8F4]">
+                  {productCatalog.map(prod => {
+                    const effectivePct = resolveRestaurantProductPercent(
+                      detailTarget,
+                      prod.productId,
+                      prod.productName,
+                      defaultCommissionRate ?? 10
+                    );
+                    return (
+                      <div
+                        key={prod.productName}
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white border border-[#EDEAE0] text-[11px]"
+                      >
+                        <span className="font-medium text-[#123C32] truncate pr-2">{prod.productName}</span>
+                        <span className="font-bold text-[#1B6B50] shrink-0">{effectivePct}%</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div>
                 <h4 className="text-xs font-bold text-[#123C32] mb-2 flex items-center gap-1.5">
