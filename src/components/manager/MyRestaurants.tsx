@@ -78,35 +78,45 @@ export const MyRestaurants: React.FC = () => {
   const productPercentageList = React.useMemo(() => {
     const sourceList = erpProducts.length > 0 ? erpProducts : productCommissions;
     const activeItems = sourceList.filter(p => p.isActive !== false);
-    if (activeItems.length > 0) {
-      return activeItems.map(p => ({
-        id: p.id || p.productId || p.productName,
-        name: p.productName,
+    const seenNames = new Set<string>();
+    const list: Array<{ id: string; name: string; percent: number }> = [];
+
+    const pushProduct = (id: string, name: string, productId?: string) => {
+      const cleanName = String(name || '').trim();
+      if (!cleanName) return;
+      const norm = cleanName.toLowerCase();
+      if (seenNames.has(norm)) return;
+      seenNames.add(norm);
+      list.push({
+        id,
+        name: cleanName,
         percent: resolveRestaurantProductPercent(
           selectedRestaurant,
-          p.productId,
-          p.productName,
+          productId,
+          cleanName,
           fallbackCommissionRate
         ),
-      }));
+      });
+    };
+
+    if (activeItems.length > 0) {
+      activeItems.forEach(p => {
+        pushProduct(p.id || p.productId || p.productName, p.productName, p.productId);
+      });
+    } else {
+      pushProduct('default_hand_wash', 'Hand Wash 5L', 'Hand Wash 5L');
+      pushProduct('default_foam_wash', 'Foam Wash 5L', 'Foam Wash 5L');
+      pushProduct('default_hrt_roll', 'HRT Roll', 'HRT Roll');
     }
-    return [
-      {
-        id: 'default_hand_wash',
-        name: 'Hand Wash 5L',
-        percent: resolveRestaurantProductPercent(selectedRestaurant, 'Hand Wash 5L', 'Hand Wash 5L', fallbackCommissionRate),
-      },
-      {
-        id: 'default_foam_wash',
-        name: 'Foam Wash 5L',
-        percent: resolveRestaurantProductPercent(selectedRestaurant, 'Foam Wash 5L', 'Foam Wash 5L', fallbackCommissionRate),
-      },
-      {
-        id: 'default_hrt_roll',
-        name: 'HRT Roll',
-        percent: resolveRestaurantProductPercent(selectedRestaurant, 'HRT Roll', 'HRT Roll', fallbackCommissionRate),
-      },
-    ];
+
+    // Also include any custom products configured specifically for this restaurant
+    if (selectedRestaurant?.productPercentages && typeof selectedRestaurant.productPercentages === 'object') {
+      Object.keys(selectedRestaurant.productPercentages).forEach(rawName => {
+        pushProduct(`custom_${rawName}`, rawName, rawName);
+      });
+    }
+
+    return list;
   }, [erpProducts, productCommissions, fallbackCommissionRate, selectedRestaurant]);
 
   const handleDownloadLedger = () => {

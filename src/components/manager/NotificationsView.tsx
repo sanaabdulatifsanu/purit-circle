@@ -59,13 +59,11 @@ export const NotificationsView: React.FC = () => {
   // Convert to Purit Customer modal state
   const [convertTarget, setConvertTarget] = useState<{ id: string; name: string; managerName: string; managerCode: string; existingPurityId?: string } | null>(null);
   const [purityCustomerId, setPurityCustomerId] = useState('');
-  const [convertPersonalPct, setConvertPersonalPct] = useState<string>(String(defaultCommissionRate ?? 10));
   const [convertProductRates, setConvertProductRates] = useState<Record<string, string>>({});
   const [isConverting, setIsConverting] = useState(false);
 
-  // Quick Approve & Set Personal Percentage modal state
+  // Quick Approve & Set Per-Product Rates modal state
   const [approveTarget, setApproveTarget] = useState<{ id: string; name: string } | null>(null);
-  const [approvePersonalPct, setApprovePersonalPct] = useState<string>(String(defaultCommissionRate ?? 10));
   const [approveProductRates, setApproveProductRates] = useState<Record<string, string>>({});
   const [processingId, setProcessingId] = useState<string | null>(null);
 
@@ -76,7 +74,7 @@ export const NotificationsView: React.FC = () => {
   const openConvertModal = (restaurantId: string, restName: string, mgrName: string, mgrCode: string, existingId?: string) => {
     const autoId = existingId || `PUR-BLR-${Math.floor(1000 + Math.random() * 9000)}`;
     const matchedRest = restaurants.find(r => r.id === restaurantId);
-    const basePct = matchedRest?.personalPercentage ?? defaultCommissionRate ?? 10;
+    const basePct = defaultCommissionRate ?? 10;
     setConvertTarget({
       id: restaurantId,
       name: restName,
@@ -85,7 +83,6 @@ export const NotificationsView: React.FC = () => {
       existingPurityId: autoId,
     });
     setPurityCustomerId(autoId);
-    setConvertPersonalPct(String(basePct));
     setConvertProductRates(
       buildInitialProductRatesDraft(productCatalog, matchedRest?.productPercentages, basePct)
     );
@@ -94,14 +91,11 @@ export const NotificationsView: React.FC = () => {
   const handleConfirmConversion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!convertTarget || isConverting) return;
-    const parsedPct = convertPersonalPct.trim() === '' ? null : Number(convertPersonalPct);
-    const validPct = parsedPct !== null && Number.isFinite(parsedPct)
-      ? Math.max(0, Math.min(100, parsedPct))
-      : (defaultCommissionRate ?? 10);
-    const productPcts = parseProductRatesDraft(convertProductRates, productCatalog, validPct);
+    const basePct = defaultCommissionRate ?? 10;
+    const productPcts = parseProductRatesDraft(convertProductRates, productCatalog, basePct);
 
     setIsConverting(true);
-    const res = await convertToPuritCustomer(convertTarget.id, purityCustomerId, validPct, productPcts);
+    const res = await convertToPuritCustomer(convertTarget.id, purityCustomerId, null, productPcts);
     setIsConverting(false);
     setConvertTarget(null);
     setActionFeedback({ type: res.success ? 'success' : 'error', message: res.message });
@@ -122,9 +116,8 @@ export const NotificationsView: React.FC = () => {
   const handleApprove = (restaurantId: string, restaurantName: string) => {
     if (processingId === restaurantId) return;
     const matchedRest = restaurants.find(r => r.id === restaurantId);
-    const basePct = matchedRest?.personalPercentage ?? defaultCommissionRate ?? 10;
+    const basePct = defaultCommissionRate ?? 10;
     setApproveTarget({ id: restaurantId, name: restaurantName });
-    setApprovePersonalPct(String(basePct));
     setApproveProductRates(
       buildInitialProductRatesDraft(productCatalog, matchedRest?.productPercentages, basePct)
     );
@@ -133,14 +126,11 @@ export const NotificationsView: React.FC = () => {
   const handleConfirmApproveWithRate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!approveTarget || processingId === approveTarget.id) return;
-    const parsedPct = approvePersonalPct.trim() === '' ? null : Number(approvePersonalPct);
-    const validPct = parsedPct !== null && Number.isFinite(parsedPct)
-      ? Math.max(0, Math.min(100, parsedPct))
-      : (defaultCommissionRate ?? 10);
-    const productPcts = parseProductRatesDraft(approveProductRates, productCatalog, validPct);
+    const basePct = defaultCommissionRate ?? 10;
+    const productPcts = parseProductRatesDraft(approveProductRates, productCatalog, basePct);
 
     setProcessingId(approveTarget.id);
-    const res = await approveRestaurant(approveTarget.id, undefined, validPct, productPcts);
+    const res = await approveRestaurant(approveTarget.id, undefined, null, productPcts);
     setProcessingId(null);
     setApproveTarget(null);
     setActionFeedback({
@@ -791,39 +781,24 @@ export const NotificationsView: React.FC = () => {
                 </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#123C32] mb-1">
-                  Personal Commission Percentage (%)
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    max="100"
-                    required
-                    value={convertPersonalPct}
-                    onChange={(e) => setConvertPersonalPct(e.target.value)}
-                    className="w-full px-3.5 py-2.5 pr-8 text-xs font-bold bg-[#F7F5EF] border border-[#D5DDD7] rounded-xl focus:outline-none focus:border-[#1B6B50] focus:ring-1 focus:ring-[#1B6B50] text-[#123C32]"
-                  />
-                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#78847D]">%</span>
-                </div>
-                <p className="text-[10px] text-[#78847D] mt-1">
-                  Pre-filled with default ({defaultCommissionRate}%). Applies to this restaurant&apos;s sales and is logged with an effective timestamp.
-                </p>
-              </div>
-
               <RestaurantProductRatesEditor
                 catalog={productCatalog}
-                baseRate={Number(convertPersonalPct) || defaultCommissionRate || 10}
+                baseRate={defaultCommissionRate ?? 10}
                 ratesDraft={convertProductRates}
                 onChangeRate={(name, val) => setConvertProductRates(prev => ({ ...prev, [name]: val }))}
+                onRemoveRate={(name) =>
+                  setConvertProductRates(prev => {
+                    const next = { ...prev };
+                    delete next[name];
+                    return next;
+                  })
+                }
                 onApplyBaseToAll={() => {
-                  const base = Number(convertPersonalPct) || defaultCommissionRate || 10;
+                  const base = defaultCommissionRate ?? 10;
                   setConvertProductRates(buildInitialProductRatesDraft(productCatalog, undefined, base));
                 }}
-                defaultExpanded={false}
-                label="Per-Product Commission Rates for Restaurant"
+                defaultExpanded={true}
+                label="Per-Product Commission"
               />
 
               {/* Benefits Banner */}
@@ -871,7 +846,7 @@ export const NotificationsView: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: Approve & Set Personal Commission Percentage */}
+      {/* Modal: Approve & Set Per-Product Commission Rates */}
       {approveTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
           <div
@@ -890,44 +865,29 @@ export const NotificationsView: React.FC = () => {
             <div>
               <h3 className="text-base font-bold text-[#123C32]">Approve Restaurant</h3>
               <p className="text-xs text-[#78847D] mt-0.5">
-                Set the active Personal Commission Percentage for <strong className="text-[#123C32]">{approveTarget.name}</strong> before approving.
+                Configure per-product commission percentages for <strong className="text-[#123C32]">{approveTarget.name}</strong> before approving.
               </p>
             </div>
 
             <form onSubmit={handleConfirmApproveWithRate} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-[#123C32] mb-1">
-                  Personal Commission Percentage (%)
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    max="100"
-                    required
-                    value={approvePersonalPct}
-                    onChange={(e) => setApprovePersonalPct(e.target.value)}
-                    className="w-full px-3.5 py-2.5 pr-8 text-xs font-bold bg-[#F7F5EF] border border-[#D5DDD7] rounded-xl focus:outline-none focus:border-[#1B6B50] focus:ring-1 focus:ring-[#1B6B50] text-[#123C32]"
-                  />
-                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#78847D]">%</span>
-                </div>
-                <p className="text-[10px] text-[#78847D] mt-1">
-                  Default rate: {defaultCommissionRate}%. Future edits only affect new sales from that timestamp onward.
-                </p>
-              </div>
-
               <RestaurantProductRatesEditor
                 catalog={productCatalog}
-                baseRate={Number(approvePersonalPct) || defaultCommissionRate || 10}
+                baseRate={defaultCommissionRate ?? 10}
                 ratesDraft={approveProductRates}
                 onChangeRate={(name, val) => setApproveProductRates(prev => ({ ...prev, [name]: val }))}
+                onRemoveRate={(name) =>
+                  setApproveProductRates(prev => {
+                    const next = { ...prev };
+                    delete next[name];
+                    return next;
+                  })
+                }
                 onApplyBaseToAll={() => {
-                  const base = Number(approvePersonalPct) || defaultCommissionRate || 10;
+                  const base = defaultCommissionRate ?? 10;
                   setApproveProductRates(buildInitialProductRatesDraft(productCatalog, undefined, base));
                 }}
-                defaultExpanded={false}
-                label="Per-Product Commission Rates for Restaurant"
+                defaultExpanded={true}
+                label="Per-Product Commission"
               />
 
               <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#E2E9E3]">
