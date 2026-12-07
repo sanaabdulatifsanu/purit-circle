@@ -23,6 +23,7 @@ import {
 import { Badge } from '../common/Badge';
 import { RestaurantReferral } from '../../types';
 import { buildRestaurantProductCatalog } from '../shared/RestaurantProductRatesEditor';
+import { exportRestaurantLedgerPdf } from '../../lib/restaurantLedgerPdf';
 
 export const MyRestaurants: React.FC = () => {
   const {
@@ -101,81 +102,12 @@ export const MyRestaurants: React.FC = () => {
 
   const handleDownloadLedger = () => {
     if (!selectedRestaurant) return;
-
-    const escapeCsv = (val: string | number) => {
-      const str = String(val ?? '');
-      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-        return `"${str.replace(/"/g, '""')}"`;
-      }
-      return str;
-    };
-
-    const headers = [
-      'Date',
-      'Invoice / Order ID',
-      'Product',
-      'Quantity',
-      'Amount (INR)',
-      'Commission Rate (%)',
-      'Reward Earned (INR)',
-    ];
-
-    const rows: (string | number)[][] = [];
-    restaurantSales.forEach(tx => {
-      const orderRef = tx.invoiceNumber || tx.id;
-      if (tx.items && tx.items.length > 0) {
-        tx.items.forEach(item => {
-          const pct = item.commissionPercent ?? fallbackCommissionRate;
-          const itemReward =
-            item.rewardAmount !== undefined
-              ? item.rewardAmount
-              : Math.round(item.totalAmount * (pct / 100));
-          rows.push([
-            tx.date,
-            orderRef,
-            item.productName,
-            item.unitsSold,
-            item.totalAmount,
-            `${pct}%`,
-            itemReward,
-          ]);
-        });
-      } else {
-        const appliedRate = tx.appliedCommissionPercent ?? fallbackCommissionRate;
-        rows.push([
-          tx.date,
-          orderRef,
-          'Direct Invoice',
-          1,
-          tx.amount,
-          `${appliedRate}%`,
-          tx.rewardAmount,
-        ]);
-      }
+    exportRestaurantLedgerPdf({
+      restaurant: selectedRestaurant,
+      manager: currentManager,
+      sales: restaurantSales,
+      fallbackCommissionRate,
     });
-
-    const csvLines = [
-      headers.map(escapeCsv).join(','),
-      ...rows.map(row => row.map(escapeCsv).join(',')),
-    ];
-    const csvContent = '\uFEFF' + csvLines.join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-
-    const slug =
-      selectedRestaurant.restaurantName
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '') || 'restaurant';
-
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${slug}-ledger.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
   };
   const productSummary = React.useMemo(() => {
     if (!selectedRestaurant) return [];
@@ -681,7 +613,7 @@ export const MyRestaurants: React.FC = () => {
                       <span>Download Ledger</span>
                     </h3>
                     <p className="text-[11px] text-[#78847D] mt-0.5 break-words">
-                      Export complete sales &amp; reward history ({restaurantSales.length} {restaurantSales.length === 1 ? 'order' : 'orders'}) as CSV.
+                      Export complete sales &amp; reward history ({restaurantSales.length} {restaurantSales.length === 1 ? 'order' : 'orders'}) as PDF.
                     </p>
                   </div>
                   <button
