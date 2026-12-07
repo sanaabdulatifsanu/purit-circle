@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, getNotificationsForViewer } from '../../context/AppContext';
 import { RestaurantReferral } from '../../types';
 import {
   RestaurantProductRatesEditor,
@@ -108,9 +108,7 @@ export const NotificationsView: React.FC = () => {
     setTimeout(() => setActionFeedback(null), 5000);
   };
 
-  const roleNotifs = notifications.filter(
-    n => n.recipientRole === role && (role === 'admin' || !n.managerId || n.managerId === currentManager.id)
-  );
+  const roleNotifs = getNotificationsForViewer(notifications, role, currentManager);
 
   const verificationNotifs = roleNotifs.filter(n => n.restaurantId || n.verificationData);
   const systemNotifs = roleNotifs.filter(n => !n.restaurantId && !n.verificationData);

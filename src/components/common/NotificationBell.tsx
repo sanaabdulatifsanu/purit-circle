@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, getNotificationsForViewer } from '../../context/AppContext';
 import { Bell } from 'lucide-react';
 
 export const NotificationBell: React.FC = () => {
@@ -15,9 +15,7 @@ export const NotificationBell: React.FC = () => {
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
 
-  const roleNotifs = notifications.filter(
-    n => n.recipientRole === role && (role === 'admin' || !n.managerId || n.managerId === currentManager.id)
-  );
+  const roleNotifs = getNotificationsForViewer(notifications, role, currentManager);
   const unreadCount = roleNotifs.filter(n => !n.isRead).length;
 
   useEffect(() => {

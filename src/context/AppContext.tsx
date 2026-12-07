@@ -285,6 +285,27 @@ export const getDirectlyReferredManagers = (
   });
 };
 
+// Strictly scope visible notifications to the active viewer (never leak cross-manager or self-referral alerts)
+export const getNotificationsForViewer = (
+  notifications: NotificationItem[],
+  role: Role,
+  currentManager: Pick<Manager, 'id'> | null | undefined
+): NotificationItem[] => {
+  if (role === 'admin') {
+    return notifications.filter(n => n.recipientRole === 'admin');
+  }
+  const activeId = currentManager?.id;
+  if (!activeId) return [];
+  return notifications.filter(n => {
+    if (n.recipientRole !== 'manager') return false;
+    if (!n.managerId || n.managerId !== activeId) return false;
+    if (n.kind === 'referral_restaurant_added' && n.downlineManagerId === activeId) {
+      return false;
+    }
+    return true;
+  });
+};
+
 export const INITIAL_SYSTEM_REFERRER_CODE = '1001';
 export const INITIAL_SYSTEM_REFERRER_NAME = 'Initial System Manager';
 
@@ -2085,7 +2106,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const mgrCode = activeManager?.referralCode || currentManager.referralCode;
 
     setNotifications(prev => {
-      let next = prev.map(n => {
+      // Purge any stale self-targeted or cross-manager "Referred Manager Added a Restaurant" entries
+      const sanitizedPrev = prev.filter(n => {
+        if (n.recipientRole === 'manager' && n.kind === 'referral_restaurant_added') {
+          if (n.downlineManagerId && n.managerId && n.downlineManagerId === n.managerId) return false;
+          if (mgrId && n.downlineManagerId === mgrId) return false;
+          if (mgrId && n.managerId && n.managerId !== mgrId) return false;
+        }
+        return true;
+      });
+
+      let next = sanitizedPrev.map(n => {
         if (!n.restaurantId) return n;
         const match = mapped.find(r => r.id === n.restaurantId);
         if (!match) return n;
@@ -2148,6 +2179,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         if (n.recipientRole === 'manager' && n.kind === 'referral_restaurant_added') {
+          if (mgrId && match.managerId === mgrId) {
+            return { ...n, managerId: '__remove__' };
+          }
           return {
             ...n,
             forwardedByReferrer: Boolean(match.forwardedByReferrer),
@@ -2173,7 +2207,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         return n;
-      });
+      }).filter(n => n.managerId !== '__remove__');
 
       const additions: NotificationItem[] = [];
       mapped.forEach(r => {
@@ -2218,12 +2252,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         }
 
-        // 2. Step 1: Notify Referring Manager (Manager A) when Manager B adds a restaurant
+        // 2. Step 1: Notify Referring Manager (Manager A) when Manager B adds a restaurant (NEVER notify submitter)
         const isReferredByCurrent =
           Boolean(mgrId) &&
+          Boolean(r.managerId) &&
           r.managerId !== mgrId &&
           (r.referrerManagerId === mgrId ||
-            (mgrCode && r.referrerReferralCode?.toUpperCase() === mgrCode.toUpperCase()) ||
+            (mgrCode && r.referrerReferralCode?.trim().toUpperCase() === mgrCode.trim().toUpperCase()) ||
             Boolean(downlineIds?.has(r.managerId)));
 
         if (isReferredByCurrent) {
@@ -3793,24 +3828,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (referrerRefCode && !isInitialSystemReferralCode(referrerRefCode)) {
         const localUpline = allManagers.find(
-          m => m.referralCode?.trim().toUpperCase() === referrerRefCode
+          m => m.id !== currentManager.id && m.referralCode?.trim().toUpperCase() === referrerRefCode
         );
-        if (localUpline && localUpline.id !== currentManager.id) {
+        if (localUpline) {
           referrerMgrId = localUpline.id;
           referrerMgrName = localUpline.name;
           referrerRefCode = localUpline.referralCode;
         } else {
-          const { data: uplineRow } = await supabase
-            .from('circle_managers')
-            .select('id, name, referral_code')
-            .ilike('referral_code', referrerRefCode)
-            .maybeSingle();
-          if (uplineRow && uplineRow.id !== currentManager.id) {
-            referrerMgrId = uplineRow.id;
-            referrerMgrName = uplineRow.name;
-            referrerRefCode = uplineRow.referral_code;
+          try {
+            const { data: fullRef } = await supabase.rpc('resolve_circle_referrer', {
+              code_input: referrerRefCode,
+            });
+            if (Array.isArray(fullRef) && fullRef.length > 0 && fullRef[0]?.id && fullRef[0].id !== currentManager.id) {
+              referrerMgrId = fullRef[0].id;
+              referrerMgrName = fullRef[0].name || null;
+              referrerRefCode = fullRef[0].referral_code || referrerRefCode;
+            }
+          } catch {
+            // Fallback to direct circle_managers lookup below
+          }
+
+          if (!referrerMgrId && referrerRefCode) {
+            const { data: uplineRow } = await supabase
+              .from('circle_managers')
+              .select('id, name, referral_code')
+              .ilike('referral_code', referrerRefCode)
+              .maybeSingle();
+            if (uplineRow && uplineRow.id !== currentManager.id) {
+              referrerMgrId = uplineRow.id;
+              referrerMgrName = uplineRow.name;
+              referrerRefCode = uplineRow.referral_code;
+            }
           }
         }
+      }
+      if (referrerMgrId === currentManager.id) {
+        referrerMgrId = null;
       }
 
       // Resolve authoritative manager name & referral_code from public.circle_managers
@@ -3882,51 +3935,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       }
 
-      // Step 1: Queue notification for Referring Manager (Manager A) if applicable
-      if (referrerMgrId) {
-        const referrerAlert: NotificationItem = {
-          id: `notif_ref_added_${generatedId}`,
-          recipientRole: 'manager',
-          managerId: referrerMgrId,
-          kind: 'referral_restaurant_added',
-          title: 'Referred Manager Added a Restaurant',
-          message: `${actualManagerName} (${actualManagerCode || 'Code'}) has added a new restaurant: ${restaurantName}.`,
-          type: 'info',
-          timestamp: 'Just now',
-          isRead: false,
-          status: 'pending',
-          restaurantId: generatedId,
-          forwardedByReferrer: false,
-          referrerManagerId: referrerMgrId,
-          referrerManagerName: referrerMgrName || undefined,
-          referrerReferralCode: referrerRefCode || undefined,
-          downlineManagerId: currentManager.id,
-          verificationData: {
-            restaurantName,
-            ownerName: data.ownerName || contactName,
-            contactPerson: contactName,
-            phone,
-            email: data.email || '',
-            address: data.address || '',
-            city: data.city || 'Kochi',
-            state: data.state || 'Kerala',
-            pinCode: data.pinCode || '',
-            gstNumber: data.gstNumber || undefined,
-            category: data.category || 'Casual Dining',
-            remarks: data.remarks || undefined,
-            managerName: actualManagerName,
-            managerReferralCode: actualManagerCode,
-          },
-        };
-        setNotifications(prev => [referrerAlert, ...prev]);
+      // Step 1: Queue notification strictly to Referrer (NEVER to submitting manager's own state)
+      // Optional DB persistence in circle_notifications if deployed (referrerMgrId receives it via their own session/realtime)
+      if (referrerMgrId && referrerMgrId !== currentManager.id) {
+        void (async () => {
+          try {
+            await supabase.from('circle_notifications').insert({
+              recipient_id: referrerMgrId,
+              recipient_role: 'manager',
+              kind: 'referral_restaurant_added',
+              title: 'Referred Manager Added a Restaurant',
+              message: `${actualManagerName} (${actualManagerCode || 'Code'}) has added a new restaurant: ${restaurantName}.`,
+              restaurant_id: generatedId,
+              downline_manager_id: currentManager.id,
+            });
+          } catch {
+            // Optional table; referrer also receives this dynamically via syncPendingVerificationNotifications
+          }
+        })();
       }
 
-      // Add Admin verification request notification
+      // Confirmation notification for the submitting manager themselves
+      const submitterConfirmation: NotificationItem = {
+        id: `notif_mgr_submit_${generatedId}`,
+        recipientRole: 'manager',
+        managerId: currentManager.id,
+        kind: 'system',
+        title: 'Restaurant Submitted',
+        message: `"${restaurantName}" is pending Admin verification.`,
+        type: 'info',
+        timestamp: 'Just now',
+        isRead: false,
+        status: 'pending',
+        restaurantId: generatedId,
+      };
+
+      // Admin verification request notification
       const adminAlert: NotificationItem = {
         id: `notif_adm_verif_${generatedId}`,
         recipientRole: 'admin',
         kind: 'verification',
-        title: 'Restaurant Verification Request',
+        title: 'New Restaurant Submitted for Verification',
         message: `${actualManagerName} submitted "${restaurantName}" (${phone}) for verification.`,
         type: 'warning',
         timestamp: 'Just now',
@@ -3955,7 +4004,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         },
       };
 
-      setNotifications(prev => [adminAlert, ...prev]);
+      setNotifications(prev => [submitterConfirmation, adminAlert, ...prev]);
 
       // Refetch manager's submitted requests & approved restaurants
       await fetchManagerRestaurants(currentManager.id);

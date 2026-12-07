@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, getNotificationsForViewer } from '../../context/AppContext';
 import {
   Bell,
   Menu,
@@ -71,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showNotifDropdown]);
 
-  const roleNotifs = notifications.filter(n => n.recipientRole === role);
+  const roleNotifs = getNotificationsForViewer(notifications, role, currentManager);
   const unreadCount = roleNotifs.filter(n => !n.isRead).length;
 
   const actionControls = (
