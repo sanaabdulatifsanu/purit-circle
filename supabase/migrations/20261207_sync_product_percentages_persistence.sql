@@ -5,27 +5,59 @@
 -- 1. Guarantee columns exist on restaurant tables
 ALTER TABLE IF EXISTS public.circle_restaurant_requests
   ADD COLUMN IF NOT EXISTS personal_percentage numeric,
-  ADD COLUMN IF NOT EXISTS product_percentages jsonb,
+  ADD COLUMN IF NOT EXISTS product_percentages jsonb DEFAULT '{}'::jsonb,
   ADD COLUMN IF NOT EXISTS personal_percentage_updated_at timestamptz;
 
 ALTER TABLE IF EXISTS public.customers
   ADD COLUMN IF NOT EXISTS personal_percentage numeric,
-  ADD COLUMN IF NOT EXISTS product_percentages jsonb;
+  ADD COLUMN IF NOT EXISTS product_percentages jsonb DEFAULT '{}'::jsonb;
 
 DO $$
 BEGIN
   IF to_regclass('public.restaurants') IS NOT NULL THEN
     ALTER TABLE public.restaurants
       ADD COLUMN IF NOT EXISTS personal_percentage numeric,
-      ADD COLUMN IF NOT EXISTS product_percentages jsonb,
+      ADD COLUMN IF NOT EXISTS product_percentages jsonb DEFAULT '{}'::jsonb,
       ADD COLUMN IF NOT EXISTS personal_percentage_updated_at timestamptz;
   END IF;
 END $$;
 
--- 2. Backfill product_percentages across circle_restaurant_requests, customers, and latest rate history
+-- 2. Backfill product_percentages across circle_restaurant_requests, customers, remarks markers, and rate history
 DO $$
+DECLARE
+  v_rec record;
+  v_marker text;
+  v_json jsonb;
+  v_clean_remarks text;
 BEGIN
-  -- 2a. Fill circle_restaurant_requests.product_percentages from linked customers when missing/empty
+  -- 2a. Migrate any schema-fallback [[PURIT_RATES:{...}]] markers from remarks into product_percentages jsonb
+  FOR v_rec IN
+    SELECT id, customer_id, remarks
+    FROM public.circle_restaurant_requests
+    WHERE remarks LIKE '%[[PURIT_RATES:%'
+  LOOP
+    BEGIN
+      v_marker := substring(v_rec.remarks from '\[\[PURIT_RATES:(\{.*?\})\]\]');
+      IF v_marker IS NOT NULL AND v_marker <> '' THEN
+        v_json := v_marker::jsonb;
+        v_clean_remarks := NULLIF(trim(regexp_replace(v_rec.remarks, '\s*\[\[PURIT_RATES:\{.*?\}\]\]', '', 'g')), '');
+
+        UPDATE public.circle_restaurant_requests
+        SET
+          product_percentages = COALESCE(NULLIF(v_json -> 'm', 'null'::jsonb), product_percentages, '{}'::jsonb),
+          personal_percentage = COALESCE(
+            CASE WHEN (v_json ? 'p') AND NULLIF(v_json ->> 'p', '') IS NOT NULL THEN (v_json ->> 'p')::numeric ELSE NULL END,
+            personal_percentage
+          ),
+          remarks = v_clean_remarks
+        WHERE id = v_rec.id;
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      NULL;
+    END;
+  END LOOP;
+
+  -- 2b. Fill circle_restaurant_requests.product_percentages from linked customers when missing/empty
   UPDATE public.circle_restaurant_requests r
   SET product_percentages = c.product_percentages
   FROM public.customers c

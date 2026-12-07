@@ -2,6 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Percent, Plus, Search, Trash2 } from 'lucide-react';
 import { ProductCommission } from '../../types';
 
+const normalizeCatalogKey = (val: unknown): string =>
+  String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
 export interface CatalogProductOption {
   productId: string;
   productName: string;
@@ -29,7 +35,7 @@ export const buildRestaurantProductCatalog = (
   baseList.forEach(item => {
     const cleanName = String(item.productName || '').trim();
     if (!cleanName) return;
-    const norm = cleanName.toLowerCase();
+    const norm = normalizeCatalogKey(cleanName);
     if (seenNames.has(norm)) return;
     seenNames.add(norm);
     catalog.push({
@@ -42,7 +48,7 @@ export const buildRestaurantProductCatalog = (
 
   if (catalog.length === 0) {
     DEFAULT_FALLBACK_PRODUCTS.forEach(item => {
-      seenNames.add(item.productName.toLowerCase());
+      seenNames.add(normalizeCatalogKey(item.productName));
       catalog.push({ ...item, isCustom: false });
     });
   }
@@ -51,7 +57,7 @@ export const buildRestaurantProductCatalog = (
     Object.keys(extraRates).forEach(rawName => {
       const cleanName = String(rawName || '').trim();
       if (!cleanName) return;
-      const norm = cleanName.toLowerCase();
+      const norm = normalizeCatalogKey(cleanName);
       if (seenNames.has(norm)) return;
       seenNames.add(norm);
       catalog.push({
@@ -84,9 +90,11 @@ export const buildInitialProductRatesDraft = (
         if (Number.isFinite(v)) matchedVal = v;
       }
       if (matchedVal === undefined) {
-        const normName = item.productName.toLowerCase();
+        const normName = normalizeCatalogKey(item.productName);
+        const normId = normalizeCatalogKey(item.productId);
         for (const [k, raw] of Object.entries(existingMap)) {
-          if (k.trim().toLowerCase() === normName) {
+          const normKey = normalizeCatalogKey(k);
+          if (normKey === normName || (normId && normKey === normId)) {
             const v = Number(raw);
             if (Number.isFinite(v)) {
               matchedVal = v;
@@ -96,7 +104,7 @@ export const buildInitialProductRatesDraft = (
         }
       }
     }
-    matchedNormNames.add(item.productName.toLowerCase());
+    matchedNormNames.add(normalizeCatalogKey(item.productName));
     draft[item.productName] = matchedVal !== undefined ? String(matchedVal) : fallbackStr;
   });
 
@@ -106,8 +114,9 @@ export const buildInitialProductRatesDraft = (
       const cleanKey = String(rawKey || '').trim();
       const numVal = Number(rawVal);
       if (!cleanKey || !Number.isFinite(numVal)) return;
-      if (matchedNormNames.has(cleanKey.toLowerCase())) return;
-      matchedNormNames.add(cleanKey.toLowerCase());
+      const normKey = normalizeCatalogKey(cleanKey);
+      if (matchedNormNames.has(normKey)) return;
+      matchedNormNames.add(normKey);
       draft[cleanKey] = String(numVal);
     });
   }
@@ -131,19 +140,20 @@ export const parseProductRatesDraft = (
       ? Math.max(0, Math.min(100, Math.round(parsed * 100) / 100))
       : safeFallback;
     result[item.productName] = clamped;
-    seenNorm.add(item.productName.toLowerCase());
+    seenNorm.add(normalizeCatalogKey(item.productName));
   });
 
   // Include all custom-added products in draft
   Object.entries(draft).forEach(([rawName, rawVal]) => {
     const cleanName = String(rawName || '').trim();
-    if (!cleanName || seenNorm.has(cleanName.toLowerCase())) return;
+    const norm = normalizeCatalogKey(cleanName);
+    if (!cleanName || seenNorm.has(norm)) return;
     const parsed = rawVal !== undefined && rawVal.trim() !== '' ? Number(rawVal) : safeFallback;
     const clamped = Number.isFinite(parsed)
       ? Math.max(0, Math.min(100, Math.round(parsed * 100) / 100))
       : safeFallback;
     result[cleanName] = clamped;
-    seenNorm.add(cleanName.toLowerCase());
+    seenNorm.add(norm);
   });
 
   return result;

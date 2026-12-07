@@ -23,6 +23,9 @@ import {
 } from '../data/mockData';
 import { supabase } from '../supabaseClient';
 
+const RATES_MARKER_PREFIX = '[[PURIT_RATES:';
+const RATES_MARKER_SUFFIX = ']]';
+
 const normalizeProductKey = (val: unknown): string =>
   String(val || '')
     .trim()
@@ -42,6 +45,67 @@ const sanitizeProductPercentagesMap = (
     }
   });
   return Object.keys(cleaned).length > 0 ? cleaned : undefined;
+};
+
+const extractRatesFromRemarks = (
+  rawRemarks?: string | null
+): {
+  cleanRemarks: string | undefined;
+  personalPercentage?: number | null;
+  productPercentages?: Record<string, number>;
+} => {
+  const raw = String(rawRemarks || '');
+  const idx = raw.indexOf(RATES_MARKER_PREFIX);
+  if (idx < 0) {
+    const trimmed = raw.trim();
+    return { cleanRemarks: trimmed || undefined };
+  }
+  const endIdx = raw.indexOf(RATES_MARKER_SUFFIX, idx + RATES_MARKER_PREFIX.length);
+  const humanPart = (
+    raw.slice(0, idx) + (endIdx >= 0 ? raw.slice(endIdx + RATES_MARKER_SUFFIX.length) : '')
+  ).trim();
+  const jsonSlice =
+    endIdx >= 0
+      ? raw.slice(idx + RATES_MARKER_PREFIX.length, endIdx)
+      : raw.slice(idx + RATES_MARKER_PREFIX.length);
+  try {
+    const parsed = JSON.parse(jsonSlice);
+    const personalPercentage =
+      parsed && parsed.p !== null && parsed.p !== undefined && Number.isFinite(Number(parsed.p))
+        ? Number(parsed.p)
+        : undefined;
+    const productPercentages = sanitizeProductPercentagesMap(parsed?.m ?? parsed);
+    return {
+      cleanRemarks: humanPart || undefined,
+      personalPercentage,
+      productPercentages,
+    };
+  } catch {
+    return { cleanRemarks: humanPart || undefined };
+  }
+};
+
+const encodeRemarksWithRates = (
+  cleanRemarks: string | undefined | null,
+  personalPercentage: number | null | undefined,
+  productPercentages: Record<string, number> | undefined | null
+): string | null => {
+  const base = extractRatesFromRemarks(cleanRemarks).cleanRemarks || '';
+  const cleanedMap = sanitizeProductPercentagesMap(productPercentages);
+  const hasPersonal =
+    personalPercentage !== null &&
+    personalPercentage !== undefined &&
+    Number.isFinite(Number(personalPercentage));
+  if (!hasPersonal && !cleanedMap) {
+    return base || null;
+  }
+  const payload = JSON.stringify({
+    ...(hasPersonal ? { p: Number(personalPercentage) } : {}),
+    ...(cleanedMap ? { m: cleanedMap } : {}),
+  });
+  return base
+    ? `${base}\n${RATES_MARKER_PREFIX}${payload}${RATES_MARKER_SUFFIX}`
+    : `${RATES_MARKER_PREFIX}${payload}${RATES_MARKER_SUFFIX}`;
 };
 
 const parseProductPercentageCandidate = (dbValue: any): Record<string, number> | undefined => {
@@ -1122,8 +1186,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resolveErpCustomerName(linkedCustomer) ||
         (erpOptions?.erpNameMap?.get(req.id) || '').trim();
 
+      const {
+        cleanRemarks,
+        personalPercentage: remarksPersonalPct,
+        productPercentages: remarksProductPcts,
+      } = extractRatesFromRemarks(req.remarks);
+
       let storedPersonalPct: number | null = null;
-      const dbPctRaw = req.personal_percentage ?? linkedCustomer?.personal_percentage;
+      const dbPctRaw =
+        req.personal_percentage ?? linkedCustomer?.personal_percentage ?? remarksPersonalPct;
       if (dbPctRaw !== null && dbPctRaw !== undefined && dbPctRaw !== '' && Number.isFinite(Number(dbPctRaw))) {
         storedPersonalPct = Number(dbPctRaw);
       } else {
@@ -1143,6 +1214,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           linkedCustomer?.product_percentages,
           req.product_rates,
           linkedCustomer?.product_rates,
+          remarksProductPcts,
         ],
         [req.id, linkedCustomer?.id, req.customer_id]
       );
@@ -1163,7 +1235,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pinCode: req.pin_code || '',
         gstNumber: req.gst_number || undefined,
         category: (req.category || 'Casual Dining') as RestaurantReferral['category'],
-        remarks: req.remarks || undefined,
+        remarks: cleanRemarks,
         rejectionReason: req.rejection_reason || undefined,
         status: currentStatus,
         monthlySales,
@@ -5350,6 +5422,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       delete reqUpdatePayload.personal_percentage;
       delete reqUpdatePayload.personal_percentage_updated_at;
       delete reqUpdatePayload.product_percentages;
+      if (resolvedPersonalPct !== null || resolvedProductPcts) {
+        reqUpdatePayload.remarks = encodeRemarksWithRates(
+          target?.remarks,
+          resolvedPersonalPct,
+          resolvedProductPcts
+        );
+      }
       const retryReq = await supabase
         .from('circle_restaurant_requests')
         .update(reqUpdatePayload)
@@ -5358,7 +5437,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (reqErr) {
-      console.error('Error updating circle_restaurant_requests status:', reqErr);
+      console.error('Error updating circle_restaurant_requests status/rates:', reqErr);
     }
 
     if (resolvedProductPcts) {
@@ -5738,7 +5817,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           delete reqPayload.personal_percentage;
           delete reqPayload.product_percentages;
           delete reqPayload.personal_percentage_updated_at;
-          await supabase.from('circle_restaurant_requests').insert(reqPayload);
+          if (personalPct !== null || cleanedProductPcts) {
+            reqPayload.remarks = encodeRemarksWithRates(
+              data.remarks,
+              personalPct,
+              cleanedProductPcts
+            );
+          }
+          const retryAddReq = await supabase.from('circle_restaurant_requests').insert(reqPayload);
+          if (retryAddReq.error) {
+            console.error('Error inserting circle_restaurant_requests with fallback rates:', retryAddReq.error);
+          }
+        } else if (reqErr) {
+          console.error('Error inserting circle_restaurant_requests:', reqErr);
         }
       }
 
@@ -5944,19 +6035,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           note: note || 'Updated restaurant commission percentages',
         };
 
+        const targetReqId = target?.id || restaurantId;
         const [reqSaveRes, custSaveRes, histSaveRes] = await Promise.all([
           (async () => {
-            const { error } = await supabase
+            const { data: updRows, error } = await supabase
               .from('circle_restaurant_requests')
               .update(reqUpdate)
-              .eq('id', target?.id || restaurantId);
-            if (!error) return { ok: true };
-            if (String(error.message || '').includes('product_percentages')) {
-              delete reqUpdate.product_percentages;
-              const retry = await supabase.from('circle_restaurant_requests').update(reqUpdate).eq('id', target?.id || restaurantId);
-              return { ok: !retry.error, hadSchemaDrop: true, error: retry.error?.message };
+              .eq('id', targetReqId)
+              .select('id');
+            if (!error && Array.isArray(updRows) && updRows.length > 0) {
+              return { ok: true, persistedRates: true };
             }
-            return { ok: false, error: error.message };
+            if (error && (String(error.message || '').includes('product_percentages') || String(error.message || '').includes('personal_percentage'))) {
+              const encodedRemarks = encodeRemarksWithRates(target?.remarks, cleanPct, nextProductPcts);
+              let fallbackRes = await supabase
+                .from('circle_restaurant_requests')
+                .update({ remarks: encodedRemarks })
+                .eq('id', targetReqId)
+                .select('id, remarks');
+              if (!fallbackRes.error && (!fallbackRes.data || fallbackRes.data.length === 0) && target?.customerId) {
+                fallbackRes = await supabase
+                  .from('circle_restaurant_requests')
+                  .update({ remarks: encodedRemarks })
+                  .eq('customer_id', target.customerId)
+                  .select('id, remarks');
+              }
+              if (!fallbackRes.error && Array.isArray(fallbackRes.data) && fallbackRes.data.length > 0) {
+                return { ok: true, persistedRates: true };
+              }
+              return { ok: false, persistedRates: false, error: fallbackRes.error?.message || error.message };
+            }
+            return { ok: false, persistedRates: false, error: error?.message || 'No matching request row updated' };
           })(),
           target?.customerId
             ? (async () => {
@@ -5964,33 +6073,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   .from('customers')
                   .update(custUpdate)
                   .eq('id', target.customerId);
-                if (!error) return { ok: true };
-                if (String(error.message || '').includes('product_percentages')) {
-                  delete custUpdate.product_percentages;
-                  const retry = await supabase.from('customers').update(custUpdate).eq('id', target.customerId);
-                  return { ok: !retry.error, hadSchemaDrop: true, error: retry.error?.message };
-                }
-                return { ok: false, error: error.message };
+                if (!error) return { ok: true, persistedRates: true };
+                return { ok: false, persistedRates: false, error: error.message };
               })()
-            : Promise.resolve({ ok: false }),
+            : Promise.resolve({ ok: false, persistedRates: false }),
           (async () => {
             const { error } = await supabase.from('circle_restaurant_rate_history').insert(histInsert);
-            if (!error) return { ok: true };
-            if (String(error.message || '').includes('product_percentages')) {
-              delete histInsert.previous_product_percentages;
-              delete histInsert.new_product_percentages;
-              const retry = await supabase.from('circle_restaurant_rate_history').insert(histInsert);
-              return { ok: !retry.error, hadSchemaDrop: true, error: retry.error?.message };
-            }
-            return { ok: false, error: error.message };
+            if (!error) return { ok: true, persistedRates: true };
+            return { ok: false, persistedRates: false, error: error.message };
           })(),
         ]);
 
-        dbSaved = Boolean(
-          (reqSaveRes.ok && !(reqSaveRes as any).hadSchemaDrop) ||
-          (custSaveRes.ok && !(custSaveRes as any).hadSchemaDrop) ||
-          (histSaveRes.ok && !(histSaveRes as any).hadSchemaDrop)
-        );
+        dbSaved = Boolean(reqSaveRes.persistedRates || custSaveRes.persistedRates || histSaveRes.persistedRates);
         if (!dbSaved) {
           lastSaveError =
             (reqSaveRes as any).error ||
