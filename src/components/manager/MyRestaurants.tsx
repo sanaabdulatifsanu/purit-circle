@@ -23,7 +23,10 @@ import {
 import { Badge } from '../common/Badge';
 import { RestaurantReferral } from '../../types';
 import { buildRestaurantProductCatalog } from '../shared/RestaurantProductRatesEditor';
-import { exportRestaurantLedgerPdf } from '../../lib/restaurantLedgerPdf';
+import {
+  exportRestaurantLedgerPdf,
+  exportFullRestaurantsLedgerPdf,
+} from '../../lib/restaurantLedgerPdf';
 
 export const MyRestaurants: React.FC = () => {
   const {
@@ -109,6 +112,21 @@ export const MyRestaurants: React.FC = () => {
       fallbackCommissionRate,
     });
   };
+
+  const handleDownloadFullLedger = () => {
+    const targetList = filteredRestaurants;
+    if (targetList.length === 0) return;
+    const filterParts: string[] = [];
+    if (statusFilter !== 'all') filterParts.push(`Status: ${statusFilter}`);
+    if (searchQuery.trim()) filterParts.push(`Search: ${searchQuery.trim()}`);
+    exportFullRestaurantsLedgerPdf({
+      restaurants: targetList,
+      manager: currentManager,
+      salesTransactions,
+      fallbackCommissionRate,
+      filterLabel: filterParts.length > 0 ? filterParts.join(', ') : undefined,
+    });
+  };
   const productSummary = React.useMemo(() => {
     if (!selectedRestaurant) return [];
 
@@ -172,6 +190,30 @@ export const MyRestaurants: React.FC = () => {
       >
         <Plus className="w-7 h-7 text-white stroke-[2.5]" />
       </button>
+
+      {/* Top Header Bar with Download Full Ledger Action */}
+      <div className="bg-[#FFFFFF] border border-[#E2E9E3] rounded-2xl p-4 sm:p-5 shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base sm:text-lg font-bold text-[#123C32] tracking-tight">
+            My Restaurants
+          </h2>
+          <p className="text-xs text-[#78847D] mt-0.5 break-words">
+            {filteredRestaurants.length === myRestaurants.length
+              ? `All ${myRestaurants.length} onboarded ${myRestaurants.length === 1 ? 'restaurant' : 'restaurants'} & consolidated reward ledger`
+              : `Showing ${filteredRestaurants.length} of ${myRestaurants.length} restaurants (filtered)`}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleDownloadFullLedger}
+          disabled={filteredRestaurants.length === 0}
+          className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#113829] hover:bg-[#154734] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-xs flex items-center justify-center gap-2 transition-colors shrink-0 cursor-pointer"
+        >
+          <Download className="w-4 h-4 shrink-0" />
+          <span>Download Full Ledger</span>
+        </button>
+      </div>
 
       {/* Unified Restaurants Table & Search Box Model */}
       <div className="purity-card overflow-hidden">
