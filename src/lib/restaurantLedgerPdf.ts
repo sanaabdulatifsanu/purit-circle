@@ -4,8 +4,6 @@ import { Manager, RestaurantReferral, SalesTransaction } from '../types';
 
 const PURIT_GREEN: [number, number, number] = [21, 71, 52]; // #154734
 const PURIT_GOLD: [number, number, number] = [212, 175, 55]; // #D4AF37
-const PURIT_CREAM: [number, number, number] = [243, 231, 201]; // #F3E7C9
-const PURIT_CREAM_SOFT: [number, number, number] = [251, 247, 238];
 const TEXT_DARK: [number, number, number] = [31, 41, 37];
 const TEXT_MUTED: [number, number, number] = [108, 120, 114];
 const BORDER_LIGHT: [number, number, number] = [225, 230, 227];
@@ -74,19 +72,6 @@ const getStatusBadgeConfig = (
   };
 };
 
-const drawDecorativeCorners = (doc: jsPDF, pageWidth: number, pageHeight: number) => {
-  // Subtle curved corner accents in warm cream/gold and Purit dark green
-  doc.setFillColor(PURIT_CREAM[0], PURIT_CREAM[1], PURIT_CREAM[2]);
-  doc.circle(pageWidth + 4, -4, 30, 'F');
-  doc.setFillColor(PURIT_GREEN[0], PURIT_GREEN[1], PURIT_GREEN[2]);
-  doc.circle(pageWidth + 10, -10, 22, 'F');
-
-  doc.setFillColor(PURIT_CREAM[0], PURIT_CREAM[1], PURIT_CREAM[2]);
-  doc.circle(-4, pageHeight + 4, 28, 'F');
-  doc.setFillColor(PURIT_GREEN[0], PURIT_GREEN[1], PURIT_GREEN[2]);
-  doc.circle(-10, pageHeight + 10, 20, 'F');
-};
-
 export interface ExportRestaurantLedgerPdfParams {
   restaurant: RestaurantReferral;
   manager: Pick<Manager, 'name' | 'referralCode'>;
@@ -112,7 +97,6 @@ export const exportRestaurantLedgerPdf = ({
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
-  const contentWidth = pageWidth - margin * 2;
 
   const exportDate = new Date().toLocaleDateString('en-IN', {
     day: '2-digit',
@@ -121,10 +105,7 @@ export const exportRestaurantLedgerPdf = ({
   });
   const statementNo = formatStatementId(restaurant.id);
 
-  // 1. Decorative Corner Curves
-  drawDecorativeCorners(doc, pageWidth, pageHeight);
-
-  // 2. Top Header Row: PURIT CIRCLE badge (left) + Statement Metadata (right)
+  // 1. Top Header Row: PURIT CIRCLE badge (left) + Statement Metadata (right)
   doc.setFillColor(PURIT_GREEN[0], PURIT_GREEN[1], PURIT_GREEN[2]);
   doc.setDrawColor(PURIT_GOLD[0], PURIT_GOLD[1], PURIT_GOLD[2]);
   doc.setLineWidth(0.5);
@@ -138,12 +119,12 @@ export const exportRestaurantLedgerPdf = ({
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(PURIT_GREEN[0], PURIT_GREEN[1], PURIT_GREEN[2]);
-  doc.text(`Statement #: ${statementNo}`, pageWidth - margin - 14, 15.5, { align: 'right' });
+  doc.text(`Statement #: ${statementNo}`, pageWidth - margin, 15.5, { align: 'right' });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(TEXT_MUTED[0], TEXT_MUTED[1], TEXT_MUTED[2]);
-  doc.text(`Export Date: ${safePdfText(exportDate)}`, pageWidth - margin - 14, 20.5, {
+  doc.text(`Export Date: ${safePdfText(exportDate)}`, pageWidth - margin, 20.5, {
     align: 'right',
   });
 
@@ -328,15 +309,14 @@ export const exportRestaurantLedgerPdf = ({
     },
   });
 
-  // 6. Right-Aligned Totals Summary Block + Soft Cream Callout Box
+  // 6. Right-Aligned Totals Summary Block
   const docWithTable = doc as unknown as { lastAutoTable?: { finalY?: number } };
   const lastTableY = docWithTable.lastAutoTable?.finalY ?? lastCursorY;
   let blockY = lastTableY + 8;
 
-  // Ensure Totals + Summary Box fit cleanly without colliding with bottom footer
-  if (blockY + 56 > pageHeight - 16) {
+  // Ensure Totals block fits cleanly without colliding with bottom footer
+  if (blockY + 26 > pageHeight - 16) {
     doc.addPage();
-    drawDecorativeCorners(doc, pageWidth, pageHeight);
     blockY = 20;
   }
 
@@ -379,33 +359,7 @@ export const exportRestaurantLedgerPdf = ({
     align: 'right',
   });
 
-  // 7. Reward & Payout Summary Callout Box
-  const calloutY = blockY + 28;
-  const calloutH = 22;
-  doc.setFillColor(PURIT_CREAM_SOFT[0], PURIT_CREAM_SOFT[1], PURIT_CREAM_SOFT[2]);
-  doc.setDrawColor(PURIT_GOLD[0], PURIT_GOLD[1], PURIT_GOLD[2]);
-  doc.setLineWidth(0.4);
-  doc.roundedRect(margin, calloutY, contentWidth, calloutH, 2.5, 2.5, 'FD');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(PURIT_GREEN[0], PURIT_GREEN[1], PURIT_GREEN[2]);
-  doc.text('REWARD & PAYOUT SUMMARY', margin + 4, calloutY + 6.5);
-
-  const eligibilityNote =
-    restaurant.status === 'active' || restaurant.status === 'approved'
-      ? 'This restaurant partner is verified and active. Commission rewards are accrued automatically per invoiced order and are eligible for wallet redemption once the payout threshold is met.'
-      : restaurant.status === 'pending'
-        ? 'This restaurant application is currently pending Admin verification. Commission rewards begin accruing automatically once verified and active.'
-        : 'This restaurant outlet is currently inactive/deactivated for new commissions. Historical verified rewards remain preserved in the partner ledger.';
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.2);
-  doc.setTextColor(TEXT_DARK[0], TEXT_DARK[1], TEXT_DARK[2]);
-  const wrappedNote = doc.splitTextToSize(safePdfText(eligibilityNote), contentWidth - 8);
-  doc.text(wrappedNote, margin + 4, calloutY + 12);
-
-  // 8. Clean Bottom Footer Across All Pages
+  // 7. Clean Bottom Footer Across All Pages
   const totalPages = doc.getNumberOfPages();
   for (let i = 1; i <= totalPages; i += 1) {
     doc.setPage(i);
