@@ -1,11 +1,11 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Manager, RestaurantReferral, SalesTransaction } from '../types';
+import { PURIT_CIRCLE_LOGO_GREEN_DATA_URI } from './puritCircleLogoBase64';
 
-const BAR_GREEN: [number, number, number] = [22, 163, 74]; // #16A34A
-const TEXT_GREEN: [number, number, number] = [21, 128, 61]; // #15803D
-const MINT_BG: [number, number, number] = [240, 253, 244]; // #F0FDF4
-const MINT_BORDER: [number, number, number] = [134, 239, 172]; // #86EFAC
+const PURIT_DARK_GREEN: [number, number, number] = [17, 56, 41]; // #113829
+const PURIT_FOREST_GREEN: [number, number, number] = [21, 71, 52]; // #154734
+const SAGE_TINT: [number, number, number] = [242, 246, 244]; // #F2F6F4
 const CHARCOAL: [number, number, number] = [31, 41, 55]; // #1F2937
 const TEXT_BODY: [number, number, number] = [55, 65, 81]; // #374151
 const TEXT_MUTED: [number, number, number] = [107, 114, 128]; // #6B7280
@@ -115,43 +115,40 @@ export const exportRestaurantLedgerPdf = ({
       'Kochi'
   );
 
-  // 1. Page 1 Top Green Accent Bar
-  doc.setFillColor(BAR_GREEN[0], BAR_GREEN[1], BAR_GREEN[2]);
+  // 1. Page 1 Top Purit Circle Dark Forest Green Accent Bar (#113829)
+  doc.setFillColor(PURIT_DARK_GREEN[0], PURIT_DARK_GREEN[1], PURIT_DARK_GREEN[2]);
   doc.rect(0, 0, pageWidth, 3.2, 'F');
 
   // 2. Two-Column Header
-  // Left Header Block
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
-  doc.text('PURIT CIRCLE', margin, 12.5);
+  // Left Header Block: Real stacked Purit Circle logo PNG (461x289 -> 19.5mm x 12.22mm)
+  doc.addImage(PURIT_CIRCLE_LOGO_GREEN_DATA_URI, 'PNG', margin, 6.2, 19.5, 12.22);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(TEXT_MUTED[0], TEXT_MUTED[1], TEXT_MUTED[2]);
-  doc.text('Restaurant Sales & Reward Ledger', margin, 17.5);
+  doc.text('Restaurant Sales & Reward Ledger', margin, 22.8);
 
   doc.setFontSize(7.8);
   doc.setTextColor(TEXT_MUTED[0], TEXT_MUTED[1], TEXT_MUTED[2]);
   const metaLine = `Restaurant: ${restaurantName} | Manager: ${mgrName} (${mgrCode})`;
   const wrappedMeta = doc.splitTextToSize(metaLine, contentWidth - 78);
-  doc.text(wrappedMeta, margin, 22);
+  doc.text(wrappedMeta, margin, 27.3);
 
-  // Right Mint-Green Info Box
+  // Right Sage-Tinted Info Box (#F2F6F4 fill, #154734 border, #113829 title)
   const rightBoxW = 72;
-  const rightBoxH = 18.5;
+  const rightBoxH = 19.5;
   const rightBoxX = pageWidth - margin - rightBoxW;
   const rightBoxY = 7.5;
 
-  doc.setFillColor(MINT_BG[0], MINT_BG[1], MINT_BG[2]);
-  doc.setDrawColor(MINT_BORDER[0], MINT_BORDER[1], MINT_BORDER[2]);
+  doc.setFillColor(SAGE_TINT[0], SAGE_TINT[1], SAGE_TINT[2]);
+  doc.setDrawColor(PURIT_FOREST_GREEN[0], PURIT_FOREST_GREEN[1], PURIT_FOREST_GREEN[2]);
   doc.setLineWidth(0.35);
   doc.roundedRect(rightBoxX, rightBoxY, rightBoxW, rightBoxH, 1.5, 1.5, 'FD');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
-  doc.setTextColor(TEXT_GREEN[0], TEXT_GREEN[1], TEXT_GREEN[2]);
-  doc.text('PURIT LEDGER REPORT', rightBoxX + rightBoxW / 2, rightBoxY + 5.8, {
+  doc.setTextColor(PURIT_DARK_GREEN[0], PURIT_DARK_GREEN[1], PURIT_DARK_GREEN[2]);
+  doc.text('PURIT LEDGER REPORT', rightBoxX + rightBoxW / 2, rightBoxY + 6.2, {
     align: 'center',
   });
 
@@ -161,14 +158,14 @@ export const exportRestaurantLedgerPdf = ({
   doc.text(
     safePdfText(`Status: ${statusLabel} | ${locationOrId}`),
     rightBoxX + rightBoxW / 2,
-    rightBoxY + 10.8,
+    rightBoxY + 11.4,
     { align: 'center', maxWidth: rightBoxW - 6 }
   );
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.2);
   doc.setTextColor(TEXT_MUTED[0], TEXT_MUTED[1], TEXT_MUTED[2]);
-  doc.text(`Generated: ${generatedStamp}`, rightBoxX + rightBoxW / 2, rightBoxY + 15.2, {
+  doc.text(`Generated: ${generatedStamp}`, rightBoxX + rightBoxW / 2, rightBoxY + 16, {
     align: 'center',
   });
 
@@ -250,7 +247,7 @@ export const exportRestaurantLedgerPdf = ({
       : fallbackCommissionRate;
 
   // 4. KPI Summary Cards Row (4 Equal-Width Bordered Cards)
-  const kpiTop = 30;
+  const kpiTop = 33;
   const kpiGap = 3;
   const kpiW = (contentWidth - kpiGap * 3) / 4; // 44.25mm
   const kpiH = 14.5;
@@ -269,12 +266,12 @@ export const exportRestaurantLedgerPdf = ({
     {
       label: 'EARNED REWARDS',
       value: formatInrAscii(totalRewards),
-      valueColor: TEXT_GREEN,
+      valueColor: PURIT_FOREST_GREEN,
     },
     {
       label: 'AVG COMMISSION',
       value: `${avgCommissionPct}%`,
-      valueColor: TEXT_GREEN,
+      valueColor: PURIT_FOREST_GREEN,
     },
   ];
 
@@ -339,7 +336,7 @@ export const exportRestaurantLedgerPdf = ({
       valign: 'top',
     },
     headStyles: {
-      fillColor: BAR_GREEN,
+      fillColor: PURIT_DARK_GREEN,
       textColor: [255, 255, 255],
       fontStyle: 'bold',
       fontSize: 7.5,
@@ -362,7 +359,7 @@ export const exportRestaurantLedgerPdf = ({
         cellWidth: colWidths.reward,
         halign: 'right',
         fontStyle: 'bold',
-        textColor: TEXT_GREEN,
+        textColor: PURIT_DARK_GREEN,
       },
     },
     didDrawPage: data => {
@@ -370,13 +367,13 @@ export const exportRestaurantLedgerPdf = ({
         lastCursorY = data.cursor.y;
       }
       if (data.pageNumber > 1) {
-        // Repeat top green bar + continuation header on page 2+
-        doc.setFillColor(BAR_GREEN[0], BAR_GREEN[1], BAR_GREEN[2]);
+        // Repeat top dark forest green bar + continuation header on page 2+
+        doc.setFillColor(PURIT_DARK_GREEN[0], PURIT_DARK_GREEN[1], PURIT_DARK_GREEN[2]);
         doc.rect(0, 0, pageWidth, 3.2, 'F');
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10.5);
-        doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+        doc.setTextColor(PURIT_DARK_GREEN[0], PURIT_DARK_GREEN[1], PURIT_DARK_GREEN[2]);
         doc.text('PURIT CIRCLE - LEDGER REPORT (Cont.)', margin, 11.5);
 
         doc.setFont('helvetica', 'normal');
@@ -400,12 +397,12 @@ export const exportRestaurantLedgerPdf = ({
 
   if (totalsY + totalsH > pageHeight - 16) {
     doc.addPage();
-    doc.setFillColor(BAR_GREEN[0], BAR_GREEN[1], BAR_GREEN[2]);
+    doc.setFillColor(PURIT_DARK_GREEN[0], PURIT_DARK_GREEN[1], PURIT_DARK_GREEN[2]);
     doc.rect(0, 0, pageWidth, 3.2, 'F');
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
-    doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+    doc.setTextColor(PURIT_DARK_GREEN[0], PURIT_DARK_GREEN[1], PURIT_DARK_GREEN[2]);
     doc.text('PURIT CIRCLE - LEDGER REPORT (Cont.)', margin, 11.5);
 
     doc.setDrawColor(CARD_BORDER[0], CARD_BORDER[1], CARD_BORDER[2]);
@@ -414,15 +411,15 @@ export const exportRestaurantLedgerPdf = ({
     totalsY = 20;
   }
 
-  doc.setFillColor(MINT_BG[0], MINT_BG[1], MINT_BG[2]);
-  doc.setDrawColor(MINT_BORDER[0], MINT_BORDER[1], MINT_BORDER[2]);
+  doc.setFillColor(SAGE_TINT[0], SAGE_TINT[1], SAGE_TINT[2]);
+  doc.setDrawColor(PURIT_FOREST_GREEN[0], PURIT_FOREST_GREEN[1], PURIT_FOREST_GREEN[2]);
   doc.setLineWidth(0.35);
   doc.rect(margin, totalsY, contentWidth, totalsH, 'FD');
 
   const textBaselineY = totalsY + 5.8;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
-  doc.setTextColor(TEXT_GREEN[0], TEXT_GREEN[1], TEXT_GREEN[2]);
+  doc.setTextColor(PURIT_DARK_GREEN[0], PURIT_DARK_GREEN[1], PURIT_DARK_GREEN[2]);
   doc.text(
     `TOTALS (${sales.length} ${sales.length === 1 ? 'ORDER' : 'ORDERS'})`,
     margin + 3,
