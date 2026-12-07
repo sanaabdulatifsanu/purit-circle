@@ -23,6 +23,12 @@ import {
 } from '../data/mockData';
 import { supabase } from '../supabaseClient';
 
+const normalizeProductKey = (val: unknown): string =>
+  String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
 const sanitizeProductPercentagesMap = (
   raw: Record<string, number | string> | undefined | null
 ): Record<string, number> | undefined => {
@@ -38,10 +44,7 @@ const sanitizeProductPercentagesMap = (
   return Object.keys(cleaned).length > 0 ? cleaned : undefined;
 };
 
-const parseStoredProductPercentages = (
-  dbValue: any,
-  localIds: Array<string | undefined | null>
-): Record<string, number> | undefined => {
+const parseProductPercentageCandidate = (dbValue: any): Record<string, number> | undefined => {
   let candidate: any = dbValue;
   if (typeof candidate === 'string') {
     try {
@@ -50,8 +53,18 @@ const parseStoredProductPercentages = (
       candidate = null;
     }
   }
-  const fromDb = sanitizeProductPercentagesMap(candidate);
-  if (fromDb) return fromDb;
+  return sanitizeProductPercentagesMap(candidate);
+};
+
+const parseStoredProductPercentages = (
+  dbValue: any,
+  localIds: Array<string | undefined | null>
+): Record<string, number> | undefined => {
+  const candidates = Array.isArray(dbValue) ? dbValue : [dbValue];
+  for (const item of candidates) {
+    const parsed = parseProductPercentageCandidate(item);
+    if (parsed) return parsed;
+  }
 
   for (const id of localIds) {
     if (!id) continue;
@@ -94,18 +107,23 @@ export const resolveRestaurantProductPercent = (
 ): number => {
   const pctMap = restaurant?.productPercentages;
   if (pctMap && typeof pctMap === 'object') {
-    const normId = String(productId || '').trim();
-    if (normId && Object.prototype.hasOwnProperty.call(pctMap, normId)) {
-      const val = Number(pctMap[normId]);
+    const rawId = String(productId || '').trim();
+    if (rawId && Object.prototype.hasOwnProperty.call(pctMap, rawId)) {
+      const val = Number(pctMap[rawId]);
       if (Number.isFinite(val)) return val;
     }
-    const normName = String(productName || '').trim().toLowerCase();
-    if (normName) {
-      for (const [key, rawVal] of Object.entries(pctMap)) {
-        if (key.trim().toLowerCase() === normName) {
-          const val = Number(rawVal);
-          if (Number.isFinite(val)) return val;
-        }
+    const rawName = String(productName || '').trim();
+    if (rawName && Object.prototype.hasOwnProperty.call(pctMap, rawName)) {
+      const val = Number(pctMap[rawName]);
+      if (Number.isFinite(val)) return val;
+    }
+    const normName = normalizeProductKey(productName);
+    const normId = normalizeProductKey(productId);
+    for (const [key, rawVal] of Object.entries(pctMap)) {
+      const normKey = normalizeProductKey(key);
+      if ((normName && normKey === normName) || (normId && normKey === normId)) {
+        const val = Number(rawVal);
+        if (Number.isFinite(val)) return val;
       }
     }
   }
@@ -1120,8 +1138,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const storedProductPcts = parseStoredProductPercentages(
-        req.product_percentages ?? linkedCustomer?.product_percentages,
-        [req.id, linkedCustomer?.id]
+        [
+          req.product_percentages,
+          linkedCustomer?.product_percentages,
+          req.product_rates,
+          linkedCustomer?.product_rates,
+        ],
+        [req.id, linkedCustomer?.id, req.customer_id]
       );
 
       mapped.push({
@@ -1211,7 +1234,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
-      const custProductPcts = parseStoredProductPercentages(c.product_percentages, [c.id]);
+      const custProductPcts = parseStoredProductPercentages(
+        [c.product_percentages, c.product_rates],
+        [c.id]
+      );
 
       mapped.push({
         id: c.id,
@@ -2815,18 +2841,81 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  // Ensure Admin mutations/queries carry the admin Supabase Auth JWT
+  const ensureAdminSupabaseSession = async () => {
+    if (typeof window === 'undefined' || localStorage.getItem('purit_admin_authenticated') !== 'true') {
+      return;
+    }
+    try {
+      const { data: currentSession } = await supabase.auth.getSession();
+      if (currentSession?.session?.user?.email !== 'admin_sys_circle@puritcircle.com') {
+        await supabase.auth.signInWithPassword({
+          email: 'admin_sys_circle@puritcircle.com',
+          password: 'password123',
+        });
+      }
+    } catch {
+      // Non-blocking fallback
+    }
+  };
+
+  // Fallback hydration from circle_restaurant_rate_history if product_percentages wasn't returned on the row
+  const hydrateMissingProductPercentagesFromHistory = async (
+    restaurantsList: RestaurantReferral[]
+  ): Promise<RestaurantReferral[]> => {
+    const missingTargets = restaurantsList.filter(
+      r => !r.productPercentages || Object.keys(r.productPercentages).length === 0
+    );
+    if (missingTargets.length === 0) return restaurantsList;
+
+    const lookupIds = Array.from(
+      new Set(
+        missingTargets
+          .flatMap(r => [r.id, r.customerId])
+          .filter((x): x is string => Boolean(x && String(x).trim()))
+      )
+    );
+    if (lookupIds.length === 0) return restaurantsList;
+
+    try {
+      const { data: histRows, error } = await supabase
+        .from('circle_restaurant_rate_history')
+        .select('restaurant_id, customer_id, new_product_percentages')
+        .or(`restaurant_id.in.(${lookupIds.map(id => `"${id}"`).join(',')}),customer_id.in.(${lookupIds.map(id => `"${id}"`).join(',')})`)
+        .order('effective_from', { ascending: false });
+
+      if (error || !Array.isArray(histRows) || histRows.length === 0) {
+        return restaurantsList;
+      }
+
+      const ratesByRestOrCustId = new Map<string, Record<string, number>>();
+      histRows.forEach((row: any) => {
+        const parsed = parseProductPercentageCandidate(row?.new_product_percentages);
+        if (!parsed) return;
+        const rId = String(row.restaurant_id || '').trim();
+        const cId = String(row.customer_id || '').trim();
+        if (rId && !ratesByRestOrCustId.has(rId)) ratesByRestOrCustId.set(rId, parsed);
+        if (cId && !ratesByRestOrCustId.has(cId)) ratesByRestOrCustId.set(cId, parsed);
+      });
+
+      if (ratesByRestOrCustId.size === 0) return restaurantsList;
+
+      return restaurantsList.map(r => {
+        if (r.productPercentages && Object.keys(r.productPercentages).length > 0) return r;
+        const hydrated =
+          ratesByRestOrCustId.get(r.id) ||
+          (r.customerId ? ratesByRestOrCustId.get(r.customerId) : undefined);
+        return hydrated ? { ...r, productPercentages: hydrated } : r;
+      });
+    } catch {
+      return restaurantsList;
+    }
+  };
+
   // Fetch all restaurant requests (pending/rejected/approved) & official Purit customers (for Admin)
   const fetchAllRestaurants = async (managersOverride?: Manager[]) => {
     try {
-      if (typeof window !== 'undefined' && localStorage.getItem('purit_admin_authenticated') === 'true') {
-        const { data: currentSession } = await supabase.auth.getSession();
-        if (!currentSession?.session) {
-          await supabase.auth.signInWithPassword({
-            email: 'admin_sys_circle@puritcircle.com',
-            password: 'password123',
-          });
-        }
-      }
+      await ensureAdminSupabaseSession();
 
       let managersSource: Manager[] =
         managersOverride && managersOverride.length > 0 ? managersOverride : allManagers;
@@ -2867,11 +2956,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const reqData = reqRes.data || [];
       const custData = custRes.data || [];
       const { erpActiveMap, erpNameMap, hasErpSnapshot } = await fetchErpPresenceMap(reqData, custRes.error);
-      const mapped = mapRequestsAndCustomers(reqData, custData, managersSource, {
+      const baseMapped = mapRequestsAndCustomers(reqData, custData, managersSource, {
         erpActiveMap,
         erpNameMap,
         hasErpSnapshot,
       });
+      const mapped = await hydrateMissingProductPercentagesFromHistory(baseMapped);
       await persistDeactivatedRequestsIfAdmin(reqData, mapped);
       const { restaurantsWithSales, transactions } = await fetchLiveRestaurantSales(reqData, custData, mapped);
 
@@ -2961,12 +3051,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const custData = custRes.data || [];
       const scopeManagerIds = new Set<string>([managerId, ...downlineIds]);
       const { erpActiveMap, erpNameMap, hasErpSnapshot } = await fetchErpPresenceMap(scopedReqData, custRes.error);
-      const mapped = mapRequestsAndCustomers(scopedReqData, custData, managersForMap, {
+      const baseMapped = mapRequestsAndCustomers(scopedReqData, custData, managersForMap, {
         erpActiveMap,
         erpNameMap,
         hasErpSnapshot,
         scopeManagerIds,
       });
+      const mapped = await hydrateMissingProductPercentagesFromHistory(baseMapped);
       const scopedCustData = custData.filter(
         (c: any) => scopeManagerIds.has(c.circle_manager_id) || mapped.some(r => r.customerId === c.id)
       );
@@ -3497,9 +3588,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // 2. Query customers, circle_restaurant_requests & live public.sales for accurate per-manager totals
       const [custRes, reqRes] = await Promise.all([
-        supabase
-          .from('customers')
-          .select('id, circle_manager_id, phone, gstin, name, shopName, email, address, balance, route, orgId'),
+        (async () => {
+          const full = await supabase
+            .from('customers')
+            .select('id, circle_manager_id, phone, gstin, name, shopName, email, address, balance, route, orgId, personal_percentage, product_percentages');
+          if (!full.error) return full;
+          return supabase
+            .from('customers')
+            .select('id, circle_manager_id, phone, gstin, name, shopName, email, address, balance, route, orgId');
+        })(),
         supabase
           .from('circle_restaurant_requests')
           .select('*')
@@ -3998,6 +4095,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             () => {
               refreshProductCommissions();
             }
+          )
+          .subscribe()
+      );
+
+      channels.push(
+        supabase
+          .channel(`realtime:rate_history:${scopeKey}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'circle_restaurant_rate_history',
+            },
+            refreshRestaurants
           )
           .subscribe()
       );
@@ -5168,6 +5280,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sanitizeProductPercentagesMap(options?.productPercentages) ?? target?.productPercentages;
     const nowIso = new Date().toISOString();
 
+    await ensureAdminSupabaseSession();
+
     // 1. Insert restaurant into main Purit public.customers table ONLY upon Super Admin approval
     const customerPayload: Record<string, any> = {
       id: customerId,
@@ -5249,6 +5363,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (resolvedProductPcts) {
       persistLocalProductPercentages([id, customerId], resolvedProductPcts);
+      // Ensure SECURITY DEFINER RPC also syncs product_percentages onto both tables (handles RLS/schema edge cases)
+      try {
+        await supabase.rpc('admin_set_restaurant_personal_percentage', {
+          target_restaurant_id: id,
+          new_percentage: resolvedPersonalPct,
+          note_text: 'Initial per-restaurant rates set during Admin approval',
+          new_product_percentages: resolvedProductPcts,
+        });
+      } catch {
+        // Fallback already attempted above
+      }
     }
 
     if (resolvedPersonalPct !== null || resolvedProductPcts) {
@@ -5547,8 +5672,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const personalPct =
       data.personalPercentage !== undefined && data.personalPercentage !== null
         ? Math.max(0, Math.min(100, Math.round(Number(data.personalPercentage) * 100) / 100))
-        : (defaultCommissionRateRef.current ?? 10);
+        : null;
     const cleanedProductPcts = sanitizeProductPercentagesMap(data.productPercentages);
+
+    await ensureAdminSupabaseSession();
 
     try {
       const addressParts = [data.address, data.city || 'Kochi', data.pinCode].filter(Boolean);
@@ -5564,7 +5691,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         route: 'approved',
         balance: 0,
         gstin: `${finalMappedId} | MGR:${managerName}:${managerCode}`,
-        personal_percentage: personalPct,
+        ...(personalPct !== null ? { personal_percentage: personalPct } : {}),
         ...(cleanedProductPcts ? { product_percentages: cleanedProductPcts } : {}),
       };
 
@@ -5602,7 +5729,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           purity_customer_id: finalMappedId,
           customer_id: customerId,
           approved_at: nowIso,
-          personal_percentage: personalPct,
+          ...(personalPct !== null ? { personal_percentage: personalPct } : {}),
           ...(cleanedProductPcts ? { product_percentages: cleanedProductPcts } : {}),
           personal_percentage_updated_at: nowIso,
         };
@@ -5615,9 +5742,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
+      if (cleanedProductPcts) {
+        try {
+          await supabase.rpc('admin_set_restaurant_personal_percentage', {
+            target_restaurant_id: managerId ? requestId : customerId,
+            new_percentage: personalPct,
+            note_text: 'Initial per-restaurant rates set during Admin restaurant creation',
+            new_product_percentages: cleanedProductPcts,
+          });
+        } catch {
+          // Non-blocking fallback
+        }
+      }
+
       try {
-        localStorage.setItem(`purit_rest_pct_${requestId}`, String(personalPct));
-        localStorage.setItem(`purit_rest_pct_${customerId}`, String(personalPct));
+        if (personalPct !== null) {
+          localStorage.setItem(`purit_rest_pct_${requestId}`, String(personalPct));
+          localStorage.setItem(`purit_rest_pct_${customerId}`, String(personalPct));
+        }
         if (cleanedProductPcts) {
           persistLocalProductPercentages([requestId, customerId], cleanedProductPcts);
         }
@@ -5764,7 +5906,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    // 2. Persist via Admin RPC (or direct Supabase fallback) without altering past sales
+    // 2. Persist via Admin RPC (with direct Supabase fallback) without altering past sales
+    await ensureAdminSupabaseSession();
+    let dbSaved = false;
+    let lastSaveError = '';
+
     try {
       const { error: rpcErr } = await supabase.rpc('admin_set_restaurant_personal_percentage', {
         target_restaurant_id: target?.id || restaurantId,
@@ -5773,7 +5919,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         new_product_percentages: nextProductPcts,
       });
 
-      if (rpcErr) {
+      if (!rpcErr) {
+        dbSaved = true;
+      } else {
+        lastSaveError = rpcErr.message || '';
         const reqUpdate: Record<string, any> = {
           personal_percentage: cleanPct,
           product_percentages: nextProductPcts,
@@ -5795,16 +5944,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           note: note || 'Updated restaurant commission percentages',
         };
 
-        await Promise.all([
+        const [reqSaveRes, custSaveRes, histSaveRes] = await Promise.all([
           (async () => {
             const { error } = await supabase
               .from('circle_restaurant_requests')
               .update(reqUpdate)
               .eq('id', target?.id || restaurantId);
-            if (error && String(error.message || '').includes('product_percentages')) {
+            if (!error) return { ok: true };
+            if (String(error.message || '').includes('product_percentages')) {
               delete reqUpdate.product_percentages;
-              await supabase.from('circle_restaurant_requests').update(reqUpdate).eq('id', target?.id || restaurantId);
+              const retry = await supabase.from('circle_restaurant_requests').update(reqUpdate).eq('id', target?.id || restaurantId);
+              return { ok: !retry.error, hadSchemaDrop: true, error: retry.error?.message };
             }
+            return { ok: false, error: error.message };
           })(),
           target?.customerId
             ? (async () => {
@@ -5812,24 +5964,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   .from('customers')
                   .update(custUpdate)
                   .eq('id', target.customerId);
-                if (error && String(error.message || '').includes('product_percentages')) {
+                if (!error) return { ok: true };
+                if (String(error.message || '').includes('product_percentages')) {
                   delete custUpdate.product_percentages;
-                  await supabase.from('customers').update(custUpdate).eq('id', target.customerId);
+                  const retry = await supabase.from('customers').update(custUpdate).eq('id', target.customerId);
+                  return { ok: !retry.error, hadSchemaDrop: true, error: retry.error?.message };
                 }
+                return { ok: false, error: error.message };
               })()
-            : Promise.resolve(),
+            : Promise.resolve({ ok: false }),
           (async () => {
             const { error } = await supabase.from('circle_restaurant_rate_history').insert(histInsert);
-            if (error && String(error.message || '').includes('product_percentages')) {
+            if (!error) return { ok: true };
+            if (String(error.message || '').includes('product_percentages')) {
               delete histInsert.previous_product_percentages;
               delete histInsert.new_product_percentages;
-              await supabase.from('circle_restaurant_rate_history').insert(histInsert);
+              const retry = await supabase.from('circle_restaurant_rate_history').insert(histInsert);
+              return { ok: !retry.error, hadSchemaDrop: true, error: retry.error?.message };
             }
+            return { ok: false, error: error.message };
           })(),
         ]);
+
+        dbSaved = Boolean(
+          (reqSaveRes.ok && !(reqSaveRes as any).hadSchemaDrop) ||
+          (custSaveRes.ok && !(custSaveRes as any).hadSchemaDrop) ||
+          (histSaveRes.ok && !(histSaveRes as any).hadSchemaDrop)
+        );
+        if (!dbSaved) {
+          lastSaveError =
+            (reqSaveRes as any).error ||
+            (custSaveRes as any).error ||
+            (histSaveRes as any).error ||
+            lastSaveError;
+        }
       }
-    } catch {
-      // Non-blocking fallback to local state + localStorage
+    } catch (err: any) {
+      lastSaveError = err?.message || 'Unknown database error';
+    }
+
+    if (!dbSaved && nextProductPcts) {
+      console.error('Failed to persist product_percentages to Supabase:', lastSaveError);
     }
 
     try {
@@ -5874,14 +6049,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setRestaurantRateHistory(prev => [historyItem, ...prev]);
 
+    if (dbSaved) {
+      await fetchAllRestaurants();
+    }
+
     return {
-      success: true,
+      success: dbSaved || !nextProductPcts,
       message:
-        nextProductPcts && Object.keys(nextProductPcts).length > 0
-          ? `Restaurant product-wise commission rates updated for future sales. Past sales remain locked at their original rate.`
-          : cleanPct !== null
-            ? `Personal percentage updated to ${cleanPct}% for future sales. Past sales remain locked at their original rate.`
-            : `Custom rates cleared. Future sales will use global default rate; past sales remain unchanged.`,
+        !dbSaved && nextProductPcts
+          ? `Could not sync per-product rates to Supabase (${lastSaveError || 'check migration/permissions'}).`
+          : nextProductPcts && Object.keys(nextProductPcts).length > 0
+            ? `Restaurant product-wise commission rates saved and synced for future sales. Past sales remain locked at their original rate.`
+            : cleanPct !== null
+              ? `Personal percentage updated to ${cleanPct}% for future sales. Past sales remain locked at their original rate.`
+              : `Custom rates cleared. Future sales will use global default rate; past sales remain unchanged.`,
     };
   };
 

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { RestaurantReferral } from '../../types';
+import { buildRestaurantProductCatalog } from '../shared/RestaurantProductRatesEditor';
 
 export const MyRestaurants: React.FC = () => {
   const {
@@ -40,12 +41,16 @@ export const MyRestaurants: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'pending' | 'rejected'>('all');
 
-  // Modals
-  const [selectedRestaurant, setSelectedRestaurant] = useState<RestaurantReferral | null>(null);
+  // Modals (track ID so modal stays live-synced with Supabase updates)
+  const [selectedRestaurantId, setSelectedRestaurantId] = useState<string | null>(null);
+  const selectedRestaurant = React.useMemo(
+    () => myRestaurants.find(r => r.id === selectedRestaurantId) ?? null,
+    [myRestaurants, selectedRestaurantId]
+  );
   const [isPercentagesOpen, setIsPercentagesOpen] = useState(false);
 
   const openRestaurantModal = (rest: RestaurantReferral) => {
-    setSelectedRestaurant(rest);
+    setSelectedRestaurantId(rest.id);
     setIsPercentagesOpen(false);
   };
 
@@ -76,47 +81,22 @@ export const MyRestaurants: React.FC = () => {
   const fallbackCommissionRate = defaultCommissionRate ?? currentManager.commissionRate ?? 10;
 
   const productPercentageList = React.useMemo(() => {
-    const sourceList = erpProducts.length > 0 ? erpProducts : productCommissions;
-    const activeItems = sourceList.filter(p => p.isActive !== false);
-    const seenNames = new Set<string>();
-    const list: Array<{ id: string; name: string; percent: number }> = [];
-
-    const pushProduct = (id: string, name: string, productId?: string) => {
-      const cleanName = String(name || '').trim();
-      if (!cleanName) return;
-      const norm = cleanName.toLowerCase();
-      if (seenNames.has(norm)) return;
-      seenNames.add(norm);
-      list.push({
-        id,
-        name: cleanName,
-        percent: resolveRestaurantProductPercent(
-          selectedRestaurant,
-          productId,
-          cleanName,
-          fallbackCommissionRate
-        ),
-      });
-    };
-
-    if (activeItems.length > 0) {
-      activeItems.forEach(p => {
-        pushProduct(p.id || p.productId || p.productName, p.productName, p.productId);
-      });
-    } else {
-      pushProduct('default_hand_wash', 'Hand Wash 5L', 'Hand Wash 5L');
-      pushProduct('default_foam_wash', 'Foam Wash 5L', 'Foam Wash 5L');
-      pushProduct('default_hrt_roll', 'HRT Roll', 'HRT Roll');
-    }
-
-    // Also include any custom products configured specifically for this restaurant
-    if (selectedRestaurant?.productPercentages && typeof selectedRestaurant.productPercentages === 'object') {
-      Object.keys(selectedRestaurant.productPercentages).forEach(rawName => {
-        pushProduct(`custom_${rawName}`, rawName, rawName);
-      });
-    }
-
-    return list;
+    const catalog = buildRestaurantProductCatalog(
+      erpProducts,
+      productCommissions,
+      selectedRestaurant?.productPercentages
+    );
+    return catalog.map(item => ({
+      id: item.productId || item.productName,
+      name: item.productName,
+      isCustom: Boolean(item.isCustom),
+      percent: resolveRestaurantProductPercent(
+        selectedRestaurant,
+        item.productId,
+        item.productName,
+        fallbackCommissionRate
+      ),
+    }));
   }, [erpProducts, productCommissions, fallbackCommissionRate, selectedRestaurant]);
 
   const handleDownloadLedger = () => {
@@ -489,7 +469,7 @@ export const MyRestaurants: React.FC = () => {
                 <Badge status={selectedRestaurant.status} size="sm" />
               </div>
               <button
-                onClick={() => setSelectedRestaurant(null)}
+                onClick={() => setSelectedRestaurantId(null)}
                 className="p-1.5 text-[#78847D] hover:text-[#123C32] rounded-lg hover:bg-[#F7F5EF] transition-colors shrink-0 cursor-pointer"
                 aria-label="Close"
               >
@@ -570,7 +550,14 @@ export const MyRestaurants: React.FC = () => {
                           key={item.id}
                           className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F7F5EF]/70 border border-[#E2E9E3]/80 text-xs"
                         >
-                          <span className="font-medium text-[#202B27] truncate">{item.name}</span>
+                          <span className="font-medium text-[#202B27] truncate flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{item.name}</span>
+                            {item.isCustom && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-[#D5AE62]/20 text-[#123C32] shrink-0">
+                                Custom
+                              </span>
+                            )}
+                          </span>
                           <span className="font-bold text-[#1B6B50] shrink-0">— {item.percent}%</span>
                         </div>
                       ))}
@@ -716,7 +703,7 @@ export const MyRestaurants: React.FC = () => {
                 Live synchronization with Purity outlet procurement ledger
               </span>
               <button
-                onClick={() => setSelectedRestaurant(null)}
+                onClick={() => setSelectedRestaurantId(null)}
                 className="btn-secondary text-xs w-full sm:w-auto px-4 py-2 cursor-pointer"
               >
                 Close
