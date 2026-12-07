@@ -141,7 +141,7 @@ export const MyEarnings: React.FC = () => {
           </div>
 
           <p className="text-xs text-[#78847D] mt-3 leading-relaxed">
-            One-time incentive paid when your directly referred manager achieves their first qualifying restaurant order. (Strictly 1st-level direct attribution).
+            One-time incentive credited immediately when your directly referred manager's first restaurant is verified and approved by Admin. (Strictly 1st-level direct attribution).
           </p>
 
           <div className="mt-4 p-3 rounded-xl bg-[#F7F5EF] border border-[#E2E9E3] text-xs space-y-1.5">
@@ -154,7 +154,7 @@ export const MyEarnings: React.FC = () => {
               <span className="font-semibold text-[#21865A]">{directBonusesCredited} Bonus Credited</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#78847D]">Pending Qualifying Sales:</span>
+              <span className="text-[#78847D]">Pending Restaurant Approval:</span>
               <span className="text-[#D99A32] font-semibold">{pendingQualifyingCount} Manager(s)</span>
             </div>
           </div>

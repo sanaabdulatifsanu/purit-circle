@@ -155,12 +155,9 @@ export const ManagerOverview: React.FC = () => {
     let statusLabel = 'Awaiting Restaurant Onboarding';
     let statusKind: 'pending' | 'qualified' | 'in_progress' = 'pending';
 
-    if (isCredited) {
-      statusLabel = 'Credited';
+    if (isCredited || approvedOutlets > 0) {
+      statusLabel = 'Approved • Bonus Credited';
       statusKind = 'qualified';
-    } else if (approvedOutlets > 0) {
-      statusLabel = 'Awaiting First Sale';
-      statusKind = 'in_progress';
     } else if (pendingCount > 0) {
       statusLabel = 'Pending Admin Approval';
       statusKind = 'in_progress';
@@ -177,10 +174,10 @@ export const ManagerOverview: React.FC = () => {
       status: statusKind,
       statusLabel,
       hasOnboardedOutlets: totalOutlets > 0,
-      isBonusApproved: isCredited,
+      isBonusApproved: isCredited || approvedOutlets > 0,
       salesText: totalOutlets > 0 ? `${totalOutlets} outlet${totalOutlets > 1 ? 's' : ''} onboarded` : '0 outlets onboarded',
-      pointsText: isCredited ? `+${(directReferralBonus || 2000).toLocaleString('en-IN')} pts` : '0 pts',
-      rewardCashText: isCredited ? `${bonusText} Direct Bonus` : '₹0',
+      pointsText: isCredited || approvedOutlets > 0 ? `+${(directReferralBonus || 2000).toLocaleString('en-IN')} pts` : '0 pts',
+      rewardCashText: isCredited || approvedOutlets > 0 ? `+${bonusText} Direct Bonus` : '₹0',
       date: p.registeredDate
     };
   });
@@ -407,7 +404,7 @@ export const ManagerOverview: React.FC = () => {
                         )
                       ) : item.status === 'qualified' ? (
                         <span className="inline-flex items-center gap-1 bg-[#D5AE62]/20 border border-[#D5AE62]/50 text-[#123C32] px-2 py-0.5 rounded-lg font-black text-xs">
-                          ₹2,000
+                          +₹{(directReferralBonus || 2000).toLocaleString('en-IN')}
                         </span>
                       ) : (
                         <span className="text-[11px] font-bold text-[#78847D]">₹0</span>
@@ -441,7 +438,7 @@ export const ManagerOverview: React.FC = () => {
                         )
                       ) : item.status === 'qualified' ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/20">
-                          <CheckCircle2 className="w-3 h-3" /> Bonus Credited
+                          <CheckCircle2 className="w-3 h-3" /> Approved • Bonus Credited
                         </span>
                       ) : item.status === 'in_progress' ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30">
@@ -527,7 +524,7 @@ export const ManagerOverview: React.FC = () => {
                           item.status === 'qualified' ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/20">
                               <CheckCircle2 className="w-3.5 h-3.5 text-[#21865A]" />
-                              Bonus Credited
+                              Approved • Bonus Credited
                             </span>
                           ) : item.status === 'in_progress' ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30">
@@ -582,9 +579,9 @@ export const ManagerOverview: React.FC = () => {
                             <div>
                               <div className="inline-flex items-center gap-1 bg-[#D5AE62]/20 border border-[#D5AE62]/50 text-[#123C32] px-2.5 py-1 rounded-lg font-black text-sm shadow-2xs">
                                 <Sparkles className="w-3.5 h-3.5 text-[#D5AE62]" />
-                                ₹2,000
+                                +₹{(directReferralBonus || 2000).toLocaleString('en-IN')}
                               </div>
-                              <span className="text-[10px] text-[#1B6B50] font-bold block mt-0.5">Direct Bonus Received</span>
+                              <span className="text-[10px] text-[#1B6B50] font-bold block mt-0.5">Direct Bonus Credited</span>
                             </div>
                           ) : (
                             <div>

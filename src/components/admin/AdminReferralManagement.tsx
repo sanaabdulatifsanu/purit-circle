@@ -6,7 +6,6 @@ import {
   Layers,
   ChevronRight,
   CheckCircle2,
-  Check,
   Sparkles
 } from 'lucide-react';
 import { FilterSelect } from '../common/FilterSelect';
@@ -28,22 +27,10 @@ interface AdminReferralManagementProps {
 export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = ({
   onSelectProfileManagerId
 }) => {
-  const { allManagers, restaurants, salesTransactions, approveReferralBonus } = useApp();
+  const { allManagers, restaurants, salesTransactions } = useApp();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
-  const [feedback, setFeedback] = useState<string | null>(null);
-
-  const handleApprove = (
-    downlineId: string, 
-    downlineName: string, 
-    uplineCode: string, 
-    uplineId?: string
-  ) => {
-    approveReferralBonus(downlineId, downlineName, uplineCode, uplineId);
-    setFeedback(`₹2,000 Direct Referral Reward approved for ${downlineName}! Upline credited.`);
-    setTimeout(() => setFeedback(null), 4000);
-  };
 
   // Helper to fetch outlets mapped to a manager
   const getOutletsForManager = (mgrId: string, mgrName: string) => {
@@ -178,13 +165,6 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
       </div>
 
 
-      {feedback && (
-        <div className="p-3 bg-[#21865A]/10 border border-[#21865A]/30 text-[#21865A] rounded-xl text-xs font-semibold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#21865A]" />
-          <span>{feedback}</span>
-        </div>
-      )}
-
       {/* Table / Mobile Cards View */}
       {filteredGroups.length === 0 ? (
         <div className="py-12 px-4 text-center text-[#78847D]">
@@ -204,9 +184,9 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
               group.referredManagers.map(mgr => {
                 const outlets = getOutletsForManager(mgr.id, mgr.name);
                 const bonusStatus = getDownlineReferralBonusStatus(mgr, restaurants, salesTransactions);
-                const hasApprovedOutlets = bonusStatus.approvedOutlets > 0;
-                const hasFirstSale = bonusStatus.hasFirstSale;
-                const isBonusApproved = bonusStatus.alreadyPersistedCredited;
+                const hasManagerReferrer = !isInitialSystemReferralCode(mgr.referredByCode);
+                const isBonusApproved = hasManagerReferrer && bonusStatus.isCredited;
+                const hasPendingOutlets = bonusStatus.pendingCount > 0;
 
                 return (
                   <div key={mgr.id} className="p-3.5 space-y-2 text-xs min-w-0">
@@ -232,20 +212,14 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                           : '0 outlets onboarded'}
                       </span>
 
-                      {isBonusApproved ? (
+                      {!hasManagerReferrer ? (
+                        <span className="text-[10px] text-[#78847D] italic">System Signup (No Bonus)</span>
+                      ) : isBonusApproved ? (
                         <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[10px]">
-                          <CheckCircle2 className="w-3 h-3" /> ₹2,000 Credited
+                          <CheckCircle2 className="w-3 h-3" /> Approved • +₹2,000
                         </span>
-                      ) : hasFirstSale ? (
-                        <button
-                          type="button"
-                          onClick={() => handleApprove(mgr.id, mgr.name, group.referrerCode, group.referrerManagerId)}
-                          className="px-2.5 py-1 bg-[#21865A] hover:bg-[#1B6B50] text-white rounded-lg text-[10px] font-bold shadow-xs inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Check className="w-3 h-3" /> Approve ₹2,000
-                        </button>
-                      ) : hasApprovedOutlets ? (
-                        <span className="text-[10px] text-[#D99A32] font-semibold">Awaiting First Sale</span>
+                      ) : hasPendingOutlets ? (
+                        <span className="text-[10px] text-[#D99A32] font-semibold">Pending Approval</span>
                       ) : (
                         <span className="text-[10px] text-[#78847D] italic">Awaiting Outlets</span>
                       )}
@@ -273,9 +247,9 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                   group.referredManagers.map((mgr, idx) => {
                     const outlets = getOutletsForManager(mgr.id, mgr.name);
                     const bonusStatus = getDownlineReferralBonusStatus(mgr, restaurants, salesTransactions);
-                    const hasApprovedOutlets = bonusStatus.approvedOutlets > 0;
-                    const hasFirstSale = bonusStatus.hasFirstSale;
-                    const isBonusApproved = bonusStatus.alreadyPersistedCredited;
+                    const hasManagerReferrer = !isInitialSystemReferralCode(mgr.referredByCode);
+                    const isBonusApproved = hasManagerReferrer && bonusStatus.isCredited;
+                    const hasPendingOutlets = bonusStatus.pendingCount > 0;
                     const isFirst = idx === 0;
 
                     return (
@@ -345,23 +319,19 @@ export const AdminReferralManagement: React.FC<AdminReferralManagementProps> = (
                           </div>
                         </td>
 
-                        {/* 5. APPROVE ₹2,000 BONUS ACTION */}
+                        {/* 5. ₹2,000 BONUS STATUS / ACTION */}
                         <td className="py-3.5 px-4 align-top text-center">
-                          {isBonusApproved ? (
-                            <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full font-bold text-[11px]">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> ₹2,000 Credited
+                          {!hasManagerReferrer ? (
+                            <span className="text-[11px] text-[#78847D] italic">
+                              System Signup (No Bonus)
                             </span>
-                          ) : hasFirstSale ? (
-                            <button
-                              type="button"
-                              onClick={() => handleApprove(mgr.id, mgr.name, group.referrerCode, group.referrerManagerId)}
-                              className="px-2.5 py-1 bg-[#21865A] hover:bg-[#1B6B50] text-white rounded-lg text-[11px] font-bold shadow-xs inline-flex items-center gap-1 transition-colors cursor-pointer"
-                            >
-                              <Check className="w-3 h-3" /> Approve ₹2,000
-                            </button>
-                          ) : hasApprovedOutlets ? (
+                          ) : isBonusApproved ? (
+                            <span className="inline-flex items-center gap-1 bg-[#21865A]/15 text-[#21865A] border border-[#21865A]/30 px-2.5 py-1 rounded-full font-bold text-[11px]">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Approved • +₹2,000
+                            </span>
+                          ) : hasPendingOutlets ? (
                             <span className="text-[11px] text-[#D99A32] font-semibold">
-                              Awaiting First Sale
+                              Pending Approval
                             </span>
                           ) : (
                             <span className="text-[11px] text-[#78847D] italic">

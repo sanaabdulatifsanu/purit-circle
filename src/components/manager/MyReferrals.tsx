@@ -27,12 +27,13 @@ export const MyReferrals: React.FC = () => {
 
   const getReferralStatus = (mgr: typeof myReferredManagers[number]) => {
     const status = getDownlineReferralBonusStatus(mgr, restaurants, salesTransactions);
+    const isApproved = status.isCredited || status.approvedOutlets > 0;
     return {
       totalOutlets: status.totalOutlets,
       approvedOutlets: status.approvedOutlets,
       pendingCount: status.pendingCount,
-      isCredited: status.isCredited,
-      earnedBonusText: status.isCredited ? formattedBonus : '₹0',
+      isCredited: isApproved,
+      earnedBonusText: isApproved ? `+${formattedBonus}` : '₹0',
     };
   };
 
@@ -49,7 +50,7 @@ export const MyReferrals: React.FC = () => {
               Refer &amp; Earn {formattedBonus}
             </h2>
             <p className="text-xs text-[#E2E9E3]/90 leading-snug">
-              Share your code with new managers. Earn {formattedBonus} once they sign up, add a restaurant, and complete their first sale.
+              Share your code with new managers. Earn {formattedBonus} immediately once they sign up, add a restaurant, and Admin approves it.
             </p>
           </div>
 
@@ -77,7 +78,7 @@ export const MyReferrals: React.FC = () => {
               Refer &amp; Earn {formattedBonus}
             </h2>
             <p className="text-xs text-[#E2E9E3]/90 leading-relaxed">
-              Share your code with new managers. Earn {formattedBonus} once they sign up, add a restaurant, and complete their first sale.
+              Share your code with new managers. Earn {formattedBonus} immediately once they sign up, add a restaurant, and Admin approves it.
             </p>
           </div>
 
@@ -146,15 +147,11 @@ export const MyReferrals: React.FC = () => {
                       </span>
                       {isCredited ? (
                         <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[10px]">
-                          <CheckCircle2 className="w-3 h-3" /> Credited
-                        </span>
-                      ) : approvedOutlets > 0 ? (
-                        <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[10px]">
-                          <Clock className="w-3 h-3" /> Awaiting First Sale
+                          <CheckCircle2 className="w-3 h-3" /> Approved • Bonus Credited
                         </span>
                       ) : pendingCount > 0 ? (
                         <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[10px]">
-                          <Clock className="w-3 h-3" /> Pending Admin Approval
+                          <Clock className="w-3 h-3" /> Pending Approval
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 bg-[#78847D]/10 text-[#78847D] border border-[#78847D]/30 px-2.5 py-0.5 rounded-full font-medium text-[10px]">
@@ -217,15 +214,11 @@ export const MyReferrals: React.FC = () => {
                         <td className="py-3 px-4 text-center">
                           {isCredited ? (
                             <span className="inline-flex items-center gap-1 bg-[#21865A]/10 text-[#21865A] border border-[#21865A]/30 px-2.5 py-0.5 rounded-full font-bold text-[11px]">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Credited
-                            </span>
-                          ) : approvedOutlets > 0 ? (
-                            <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[11px]">
-                              <Clock className="w-3.5 h-3.5" /> Awaiting First Sale
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Approved • Bonus Credited
                             </span>
                           ) : pendingCount > 0 ? (
                             <span className="inline-flex items-center gap-1 bg-[#D99A32]/10 text-[#D99A32] border border-[#D99A32]/30 px-2.5 py-0.5 rounded-full font-semibold text-[11px]">
-                              <Clock className="w-3.5 h-3.5" /> Pending Admin Approval
+                              <Clock className="w-3.5 h-3.5" /> Pending Approval
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 bg-[#78847D]/10 text-[#78847D] border border-[#78847D]/30 px-2.5 py-0.5 rounded-full font-medium text-[11px]">
