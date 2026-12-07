@@ -2580,7 +2580,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const fetchManagerRestaurants = async (managerId: string, activeMgrOverride?: Manager) => {
     if (!managerId) return;
     try {
-      const resolvedCode = (activeMgrOverride?.referralCode || currentManager.referralCode || '').trim();
+      const resolvedCode = (activeMgrOverride?.referralCode || currentManager.referralCode || '').trim().toUpperCase();
       const [reqRes, custRes, rpcDownlineRes, directDownlineRes] = await Promise.all([
         supabase
           .from('circle_restaurant_requests')
@@ -2591,10 +2591,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .select('*'),
         supabase.rpc('get_my_referred_managers'),
         resolvedCode
-          ? supabase
-              .from('circle_managers')
-              .select('id, name, referral_code, referred_by, referred_by_id, first_order_bonus_claimed, referral_bonus')
-              .or(`referred_by.ilike.${resolvedCode},referred_by_id.eq.${managerId}`)
+          ? (async () => {
+              const firstTry = await supabase
+                .from('circle_managers')
+                .select('*')
+                .or(`referred_by.ilike.${resolvedCode},referred_by_id.eq.${managerId}`);
+              if (!firstTry.error) return firstTry;
+              return supabase
+                .from('circle_managers')
+                .select('*')
+                .ilike('referred_by', resolvedCode);
+            })()
           : Promise.resolve({ data: null, error: null }),
       ]);
 
@@ -2626,8 +2633,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ...EMPTY_MANAGER,
             id: d.id,
             name: d.name || 'Manager',
-            referralCode: d.referral_code || '',
-            referredByCode: d.referred_by || resolvedCode || undefined,
+            referralCode: String(d.referral_code || '').trim().toUpperCase(),
+            referredByCode: String(d.referred_by_code || d.referred_by || resolvedCode || '').trim().toUpperCase() || undefined,
             referredById: d.referred_by_id || managerId,
             firstOrderBonusClaimed: d.first_order_bonus_claimed ?? false,
             referralBonusEarned: Number(d.referral_bonus) || 0,
@@ -2687,7 +2694,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fetch referred managers from public.circle_managers where referred_by/referred_by_id matches logged-in manager
   const fetchReferredManagers = async (referralCode: string, managerIdOverride?: string) => {
     const activeMgrId = managerIdOverride || currentManager.id;
-    const cleanCode = (referralCode || '').trim();
+    const cleanCode = (referralCode || '').trim().toUpperCase();
     if (!cleanCode && !activeMgrId) return;
     try {
       let rows: any[] | null = null;
@@ -2697,17 +2704,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!rpcErr && Array.isArray(rpcRows)) {
         rows = rpcRows;
       } else {
-        let query = supabase.from('circle_managers').select('*');
-        if (cleanCode && activeMgrId) {
-          query = query.or(`referred_by.ilike.${cleanCode},referred_by_id.eq.${activeMgrId}`);
-        } else if (cleanCode) {
-          query = query.ilike('referred_by', cleanCode);
-        } else if (activeMgrId) {
-          query = query.eq('referred_by_id', activeMgrId);
+        let res = cleanCode && activeMgrId
+          ? await supabase
+              .from('circle_managers')
+              .select('*')
+              .or(`referred_by.ilike.${cleanCode},referred_by_id.eq.${activeMgrId}`)
+          : cleanCode
+            ? await supabase.from('circle_managers').select('*').ilike('referred_by', cleanCode)
+            : await supabase.from('circle_managers').select('*').eq('referred_by_id', activeMgrId);
+
+        // Fallback safely when referred_by_id column doesn't exist yet on live Supabase
+        if (res.error && cleanCode) {
+          res = await supabase
+            .from('circle_managers')
+            .select('*')
+            .ilike('referred_by', cleanCode);
         }
-        const directRes = await query;
-        rows = directRes.data;
-        fetchErr = directRes.error;
+
+        // Additional fallback: read visible rows & match case-insensitively on client
+        if (res.error) {
+          const wideRes = await supabase.from('circle_managers').select('*');
+          if (!wideRes.error) {
+            res = wideRes;
+          }
+        }
+
+        rows = res.data;
+        fetchErr = res.error;
       }
 
       if (fetchErr) {
@@ -2717,8 +2740,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (rows) {
         const mappedRaw: Manager[] = rows.map((m: any) => {
-          const refCode = m.referral_code;
-          const refByCode = m.referred_by || undefined;
+          const refCode = String(m.referral_code || '').trim().toUpperCase();
+          const rawSponsor = String(m.referred_by_code || m.referred_by || '').trim().toUpperCase();
+          const refByCode = rawSponsor || undefined;
           return {
             id: m.id,
             name: m.full_name || m.name || 'Manager',
@@ -2849,7 +2873,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const { data: rows } = await supabase
           .from('circle_managers')
-          .select('id, phone, status, is_active')
+          .select('*')
           .limit(100);
         if (Array.isArray(rows)) {
           const matchedRow = rows.find(
@@ -2955,7 +2979,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         let manager: Manager;
-        const rawRefCode = (profile?.referred_by || authUser?.user_metadata?.referred_by || '').trim();
+        const rawRefCode = String(profile.referred_by_code || profile.referred_by || authUser?.user_metadata?.referred_by || '').trim().toUpperCase();
         let uplineLookupManagers = allManagers;
         let uplineResolvedName: string | null = profile?.referred_by_name || null;
 
@@ -2989,15 +3013,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
-        const resolvedRef = profile.referred_by
-          ? resolveReferrerInfo(profile.referred_by, uplineLookupManagers, uplineResolvedName)
+        const rawProfileRefCode = String(profile.referred_by_code || profile.referred_by || '').trim().toUpperCase();
+        const resolvedRef = rawProfileRefCode
+          ? resolveReferrerInfo(rawProfileRefCode, uplineLookupManagers, uplineResolvedName)
           : null;
         manager = {
           id: profile.id,
           name: profile.full_name || profile.name || 'Manager',
           mobile: profile.phone || '',
-          referralCode: profile.referral_code,
-          referredByCode: resolvedRef ? (isInitialSystemReferralCode(profile.referred_by) ? INITIAL_SYSTEM_REFERRER_CODE : resolvedRef.code) : undefined,
+          referralCode: String(profile.referral_code || '').trim().toUpperCase(),
+          referredByCode: resolvedRef
+            ? (isInitialSystemReferralCode(rawProfileRefCode) ? INITIAL_SYSTEM_REFERRER_CODE : resolvedRef.code.trim().toUpperCase())
+            : undefined,
           referredById: profile.referred_by_id || undefined,
           referredByName: resolvedRef?.name,
           registeredDate: profile.created_at ? profile.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
@@ -3122,12 +3149,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
             }
 
+            const normalizedSelfCode = String(m.referral_code || '').trim().toUpperCase();
+            const normalizedSponsorCode = String(m.referred_by_code || m.referred_by || '').trim().toUpperCase();
             return {
               id: m.id,
               name: m.full_name || m.name || 'Manager',
               mobile: m.phone || '',
-              referralCode: m.referral_code,
-              referredByCode: m.referred_by || undefined,
+              referralCode: normalizedSelfCode,
+              referredByCode: normalizedSponsorCode || undefined,
               referredById: m.referred_by_id || undefined,
               referredByName: m.referred_by_name || undefined,
               registeredDate: m.created_at ? m.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
@@ -3482,7 +3511,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               (payload) => {
                 const changedRow = (payload.new || payload.old) as any;
                 if (!changedRow || changedRow.id === currentManager.id) return;
-                const rowRefCode = String(changedRow.referred_by || '').trim().toUpperCase();
+                const rowRefCode = String(changedRow.referred_by_code || changedRow.referred_by || '').trim().toUpperCase();
                 const matchesRef =
                   changedRow.referred_by_id === currentManager.id ||
                   (myRefCodeUpper && rowRefCode === myRefCodeUpper);
@@ -3685,7 +3714,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const [{ data: mgrRow, error: mgrErr }, { error: userErr }] = await Promise.all([
           supabase
             .from('circle_managers')
-            .select('id, phone, status, is_active')
+            .select('*')
             .eq('id', currentManager.id)
             .maybeSingle(),
           supabase.auth.getUser(),
@@ -4138,7 +4167,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const { data: rows } = await supabase
             .from('circle_managers')
-            .select('id, phone, status, is_active')
+            .select('*')
             .limit(200);
           if (Array.isArray(rows)) {
             const matchedRow = rows.find((r: any) => norm && normalizePhoneNumber(r?.phone || '') === norm);
@@ -4234,10 +4263,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             message: 'Invalid referral code. A valid existing manager referral code (or initial code 1001) is required.'
           };
         }
-        validReferrerCode = resolvedRefCode;
+        validReferrerCode = resolvedRefCode.trim().toUpperCase();
         validReferrerName = resolvedRefName || '';
         validReferrerId = resolvedRefId;
       }
+      validReferrerCode = validReferrerCode.trim().toUpperCase();
 
       const email = formatAuthEmail(cleanPhone);
       const password = (data.password || 'password123').trim();
@@ -4364,6 +4394,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         name: data.name.trim(),
         phone: cleanPhone,
         referred_by: validReferrerCode,
+        referred_by_code: validReferrerCode,
         wallet_balance: 0,
         first_order_bonus_claimed: false,
       };
@@ -4377,22 +4408,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .select('*')
         .single();
 
-      if (insertRes.error && String(insertRes.error.message || '').includes('referred_by_id')) {
-        delete insertPayload.referred_by_id;
-        insertRes = await supabase
-          .from('circle_managers')
-          .insert(insertPayload)
-          .select('*')
-          .single();
-      }
-
-      // Fallback only if remote DB has not yet applied the BEFORE INSERT sequence trigger and enforces NOT NULL on referral_code
-      if (
-        insertRes.error &&
-        (String(insertRes.error.code || '') === '23502' ||
-          String(insertRes.error.message || '').toLowerCase().includes('referral_code'))
-      ) {
-        insertPayload.referral_code = await generateUniqueReferralCode();
+      // Strip optional columns cleanly if schema hasn't added referred_by_id / referred_by_code yet
+      for (let attempt = 0; attempt < 3 && insertRes.error; attempt++) {
+        const errMsg = String(insertRes.error.message || '');
+        let removedOptional = false;
+        if (errMsg.includes('referred_by_id') && 'referred_by_id' in insertPayload) {
+          delete insertPayload.referred_by_id;
+          removedOptional = true;
+        }
+        if (errMsg.includes('referred_by_code') && 'referred_by_code' in insertPayload) {
+          delete insertPayload.referred_by_code;
+          removedOptional = true;
+        }
+        if (
+          (String(insertRes.error.code || '') === '23502' || errMsg.toLowerCase().includes('referral_code')) &&
+          !('referral_code' in insertPayload)
+        ) {
+          insertPayload.referral_code = await generateUniqueReferralCode();
+          removedOptional = true;
+        }
+        if (!removedOptional) break;
         insertRes = await supabase
           .from('circle_managers')
           .insert(insertPayload)
@@ -4606,7 +4641,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // 2. Post-auth check on circle_managers: if missing/deleted or deactivated, revoke session immediately
       const { data: mgrStatusRow, error: mgrStatusErr } = await supabase
         .from('circle_managers')
-        .select('id, phone, status, is_active')
+        .select('*')
         .eq('id', authData.user.id)
         .maybeSingle();
 
@@ -5084,7 +5119,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!uplineManager && referrerCode && !isInitialSystemReferralCode(referrerCode)) {
       const { data: uplineRow } = await supabase
         .from('circle_managers')
-        .select('id, name, referral_code, wallet_balance, referral_bonus')
+        .select('*')
         .ilike('referral_code', referrerCode)
         .maybeSingle();
       if (uplineRow) {
